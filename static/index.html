@@ -1,0 +1,1275 @@
+<!doctype html>
+<html lang="en" class="scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Twiggy Genie — Conversational Food Ordering</title>
+    <link rel="stylesheet" href="/static/assets/fonts.css" />
+    <link rel="stylesheet" href="/static/stitch.css" />
+    <link rel="stylesheet" href="/static/app.css" />
+    <meta name="theme-color" content="#111112" />
+    <style>
+      .material-symbols-outlined,
+      .material-symbols-rounded,
+      .material-symbols-sharp,
+      .material-icons {
+        display: inline-block;
+        width: 1em;
+        height: 1em;
+        line-height: 1 !important;
+        box-sizing: content-box;
+        overflow: hidden;
+        white-space: nowrap;
+        direction: ltr;
+        vertical-align: middle;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body class="bg-surface text-on-surface font-body antialiased">
+    <div id="landing">
+      <div
+        class="min-h-screen flex flex-col"
+        data-stitch-vh="min-h-screen===min-h-screen"
+      >
+        <!-- Navigation -->
+        <header
+          id="top"
+          class="sticky top-0 z-30 bg-surface border-b border-outline"
+        >
+          <div
+            class="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg lg:px-gutter-xl h-20 flex items-center justify-between gap-gutter-md"
+          >
+            <!-- Brand Wordmark -->
+            <a
+              href="#top"
+              class="inline-flex items-center gap-gutter-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm py-1"
+            >
+              <svg
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+                class="text-primary shrink-0"
+              >
+                <path
+                  d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linejoin="round"
+                ></path>
+              </svg>
+              <span
+                class="font-headline text-title-lg tracking-tight text-on-surface"
+                data-design-text-token="title-lg"
+                >Twiggy Genie</span
+              >
+            </a>
+
+            <!-- Desktop Navigation -->
+            <nav
+              aria-label="Primary navigation"
+              class="hidden md:flex items-center gap-gutter-xl"
+            >
+              <a
+                href="#top"
+                class="font-label text-label-md text-on-surface hover:text-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm px-1 py-1"
+                data-design-text-token="label-md"
+                >Home</a
+              >
+              <a
+                href="#explore"
+                class="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm px-1 py-1"
+                data-design-text-token="label-md"
+                >Explore</a
+              >
+              <a
+                href="#how-it-works"
+                class="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm px-1 py-1"
+                data-design-text-token="label-md"
+                >How It Works</a
+              >
+            </nav>
+
+            <!-- Desktop Actions -->
+            <div class="hidden md:flex items-center gap-gutter-lg">
+              <a
+                href="#get-started"
+                class="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm px-2 py-2"
+                data-design-text-token="label-md"
+                >Sign In</a
+              >
+              <!-- COMPONENT: button-primary -->
+              <button
+                data-component-id="button-primary"
+                data-component-type="button"
+                data-component-variant="primary"
+                type="button"
+                data-action-trigger="get-started"
+                class="inline-flex items-center justify-center min-h-[44px] px-gutter-lg py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-md hover:bg-primary-hover transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+              >
+                <span data-design-text-token="label-md">Get Started</span>
+              </button>
+            </div>
+
+            <!-- Mobile Menu Button -->
+            <button
+              id="mobile-menu-toggle"
+              type="button"
+              aria-expanded="false"
+              aria-controls="mobile-nav-panel"
+              aria-label="Toggle navigation menu"
+              class="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-full border border-outline bg-surface-container text-on-surface hover:border-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <span
+                class="material-symbols-outlined text-title-lg"
+                aria-hidden="true"
+                >menu</span
+              >
+            </button>
+          </div>
+
+          <!-- Mobile Navigation Drawer -->
+          <div
+            id="mobile-nav-panel"
+            hidden
+            class="md:hidden border-t border-outline bg-surface-container px-gutter-md py-gutter-lg"
+          >
+            <nav
+              aria-label="Mobile navigation"
+              class="flex flex-col gap-gutter-md"
+            >
+              <a
+                href="#top"
+                class="font-label text-label-lg text-on-surface py-gutter-xs"
+                >Home</a
+              >
+              <a
+                href="#explore"
+                class="font-label text-label-lg text-on-surface-variant hover:text-on-surface py-gutter-xs"
+                >Explore</a
+              >
+              <a
+                href="#how-it-works"
+                class="font-label text-label-lg text-on-surface-variant hover:text-on-surface py-gutter-xs"
+                >How It Works</a
+              >
+              <a
+                href="#get-started"
+                class="font-label text-label-lg text-on-surface-variant hover:text-on-surface py-gutter-xs"
+                >Sign In</a
+              >
+              <button
+                type="button"
+                data-action-trigger="get-started"
+                class="mt-gutter-xs inline-flex items-center justify-center min-h-[48px] w-full px-gutter-lg py-gutter-sm rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg">Get Started</span>
+              </button>
+            </nav>
+          </div>
+        </header>
+
+        <main class="flex-1">
+          <!-- Hero Section (Split Screen) -->
+          <section
+            id="get-started"
+            class="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg lg:px-gutter-xl pt-gutter-lg pb-section-sm lg:py-section-sm"
+          >
+            <div
+              class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl lg:gap-12 items-center"
+            >
+              <!-- Left: Editorial Indian Thali Photography -->
+              <div class="lg:col-span-6">
+                <div
+                  class="relative overflow-hidden rounded-xl border border-outline bg-surface-container aspect-[4/3]"
+                >
+                  <img
+                    src="/static/assets/food1.png"
+                    alt="Traditional Indian thali with paneer curry, dal, basmati rice, charred roti, and mint chutney on a dark stone table lit with warm amber light"
+                    class="w-full h-full object-cover"
+                  />
+                </div>
+              </div>
+
+              <!-- Right: Headline, Conversational Search & CTAs -->
+              <div class="lg:col-span-6 flex flex-col gap-gutter-lg">
+                <div class="flex flex-col gap-gutter-md">
+                  <h1
+                    class="font-headline text-display-lg-mobile md:text-display-lg text-on-surface text-balance"
+                    data-design-text-token="display-lg"
+                  >
+                    Find your
+                    <em class="italic text-primary font-normal">perfect meal</em
+                    >.
+                  </h1>
+                  <p
+                    class="font-body text-body-lg text-on-surface-variant max-w-prose text-pretty"
+                    data-design-text-token="body-lg"
+                  >
+                    Tell us what you are craving. Genie finds meals that fit
+                    your taste, budget and dietary preferences.
+                  </p>
+                </div>
+
+                <!-- Conversational Search Form -->
+                <form
+                  id="genie-search-form"
+                  class="flex flex-col gap-gutter-md"
+                  novalidate
+                >
+                  <label for="genie-prompt-input" class="sr-only"
+                    >Describe what you would like to eat</label
+                  >
+                  <div
+                    data-component-id="input-field-icon"
+                    data-component-type="input-field"
+                    data-component-variant="with-icon"
+                    class="flex items-center gap-gutter-sm w-full min-h-[56px] pl-gutter-md pr-gutter-xs py-gutter-xs rounded-full bg-surface-container border border-outline focus-within:border-primary focus-within:ring-1 focus-within:ring-primary transition-colors duration-state-change ease-state-change"
+                  >
+                    <span
+                      class="material-symbols-outlined text-title-lg text-primary shrink-0"
+                      aria-hidden="true"
+                      >auto_awesome</span
+                    >
+                    <input
+                      id="genie-prompt-input"
+                      type="search"
+                      placeholder="A spicy vegetarian meal under ₹300..."
+                      class="w-full bg-transparent border-none text-on-surface placeholder:text-on-surface-variant font-body text-body-md focus:outline-none focus:ring-0 p-0"
+                    />
+                    <!-- COMPONENT: button-icon -->
+                    <button
+                      data-component-id="button-icon"
+                      data-component-type="button"
+                      data-component-variant="icon"
+                      type="submit"
+                      aria-label="Search with Twiggy Genie"
+                      class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container shrink-0"
+                    >
+                      <span
+                        class="material-symbols-outlined text-title-lg"
+                        aria-hidden="true"
+                        >arrow_forward</span
+                      >
+                    </button>
+                  </div>
+
+                  <!-- Three Compact Suggested Prompts -->
+                  <div
+                    class="flex flex-wrap items-center gap-gutter-sm"
+                    role="group"
+                    aria-label="Suggested meal prompts"
+                  >
+                    <!-- COMPONENT: chip-action -->
+                    <button
+                      data-component-id="chip-action"
+                      data-component-type="chip"
+                      data-component-variant="action"
+                      type="button"
+                      data-prompt-chip="Spicy favourites"
+                      class="inline-flex items-center min-h-[40px] px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary font-label text-label-md transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <span data-design-text-token="label-md"
+                        >Spicy favourites</span
+                      >
+                    </button>
+                    <button
+                      data-component-id="chip-action"
+                      data-component-type="chip"
+                      data-component-variant="action"
+                      type="button"
+                      data-prompt-chip="Under ₹300"
+                      class="inline-flex items-center min-h-[40px] px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary font-label text-label-md transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <span data-design-text-token="label-md">Under ₹300</span>
+                    </button>
+                    <button
+                      data-component-id="chip-action"
+                      data-component-type="chip"
+                      data-component-variant="action"
+                      type="button"
+                      data-prompt-chip="Quick Jain meals"
+                      class="inline-flex items-center min-h-[40px] px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary font-label text-label-md transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <span data-design-text-token="label-md"
+                        >Quick Jain meals</span
+                      >
+                    </button>
+                  </div>
+                </form>
+
+                <!-- Interactive Flow Notice (shown on submit or chip click) -->
+                <div
+                  id="genie-flow-status"
+                  hidden
+                  role="status"
+                  aria-live="polite"
+                  class="px-gutter-md py-gutter-sm rounded-md bg-surface-container border border-outline-amber text-body-sm text-on-surface"
+                >
+                  <span class="text-primary font-medium">Demo flow ready:</span>
+                  <span
+                    id="genie-flow-message"
+                    class="text-on-surface-variant"
+                  ></span>
+                </div>
+
+                <!-- Primary & Secondary CTAs -->
+                <div
+                  class="flex flex-col sm:flex-row sm:items-center gap-gutter-md pt-gutter-xs"
+                >
+                  <!-- COMPONENT: button-primary -->
+                  <button
+                    data-component-id="button-primary"
+                    data-component-type="button"
+                    data-component-variant="primary"
+                    type="button"
+                    data-action-trigger="start-ordering"
+                    class="inline-flex items-center justify-center min-h-[48px] px-gutter-xl py-gutter-sm rounded-full bg-primary text-on-primary font-label text-label-lg hover:bg-primary-hover transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                  >
+                    <span data-design-text-token="label-lg"
+                      >Start Ordering</span
+                    >
+                  </button>
+
+                  <!-- COMPONENT: button-secondary -->
+                  <button
+                    data-component-id="button-secondary"
+                    data-component-type="button"
+                    data-component-variant="secondary"
+                    type="button"
+                    data-action-trigger="try-demo"
+                    class="inline-flex items-center justify-center min-h-[48px] px-gutter-xl py-gutter-sm rounded-full bg-transparent text-on-surface border border-outline hover:border-primary hover:text-primary font-label text-label-lg transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                  >
+                    <span data-design-text-token="label-lg">Try Demo</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- How It Works -->
+          <section id="how-it-works" class="border-t border-outline">
+            <div
+              class="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg lg:px-gutter-xl py-section-sm lg:py-section-lg flex flex-col gap-gutter-xl"
+            >
+              <div class="max-w-2xl flex flex-col gap-gutter-sm">
+                <h2
+                  class="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance"
+                  data-design-text-token="headline-lg"
+                >
+                  How it works
+                </h2>
+                <p
+                  class="font-body text-body-md text-on-surface-variant text-pretty"
+                  data-design-text-token="body-md"
+                >
+                  A calm, conversational path from craving to confirmed meal.
+                </p>
+              </div>
+
+              <div
+                class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch"
+              >
+                <article
+                  class="flex flex-col gap-gutter-md p-gutter-lg rounded-lg bg-surface-container border border-outline h-full"
+                >
+                  <div
+                    class="w-11 h-11 rounded-full bg-surface border border-outline flex items-center justify-center text-primary"
+                  >
+                    <span
+                      class="material-symbols-outlined text-title-lg"
+                      aria-hidden="true"
+                      >chat_bubble_outline</span
+                    >
+                  </div>
+                  <div class="flex flex-col gap-gutter-xs">
+                    <h3
+                      class="font-title text-title-lg text-on-surface"
+                      data-design-text-token="title-lg"
+                    >
+                      Tell Genie what you want
+                    </h3>
+                    <p
+                      class="font-body text-body-sm text-on-surface-variant text-pretty"
+                      data-design-text-token="body-sm"
+                    >
+                      Describe your craving, spice level, budget cap, or dietary
+                      preferences in natural language.
+                    </p>
+                  </div>
+                </article>
+
+                <article
+                  class="flex flex-col gap-gutter-md p-gutter-lg rounded-lg bg-surface-container border border-outline h-full"
+                >
+                  <div
+                    class="w-11 h-11 rounded-full bg-surface border border-outline flex items-center justify-center text-primary"
+                  >
+                    <span
+                      class="material-symbols-outlined text-title-lg"
+                      aria-hidden="true"
+                      >restaurant_menu</span
+                    >
+                  </div>
+                  <div class="flex flex-col gap-gutter-xs">
+                    <h3
+                      class="font-title text-title-lg text-on-surface"
+                      data-design-text-token="title-lg"
+                    >
+                      Discover matching dishes
+                    </h3>
+                    <p
+                      class="font-body text-body-sm text-on-surface-variant text-pretty"
+                      data-design-text-token="body-sm"
+                    >
+                      Explore curated restaurants and customized dishes filtered
+                      around your taste and spending limit.
+                    </p>
+                  </div>
+                </article>
+
+                <article
+                  class="flex flex-col gap-gutter-md p-gutter-lg rounded-lg bg-surface-container border border-outline h-full"
+                >
+                  <div
+                    class="w-11 h-11 rounded-full bg-surface border border-outline flex items-center justify-center text-primary"
+                  >
+                    <span
+                      class="material-symbols-outlined text-title-lg"
+                      aria-hidden="true"
+                      >check_circle</span
+                    >
+                  </div>
+                  <div class="flex flex-col gap-gutter-xs">
+                    <h3
+                      class="font-title text-title-lg text-on-surface"
+                      data-design-text-token="title-lg"
+                    >
+                      Review and confirm your order
+                    </h3>
+                    <p
+                      class="font-body text-body-sm text-on-surface-variant text-pretty"
+                      data-design-text-token="body-sm"
+                    >
+                      Inspect customizations, dietary notes, and your total
+                      before giving explicit confirmation.
+                    </p>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </section>
+
+          <!-- Food Discovery -->
+          <section id="explore" class="border-t border-outline">
+            <div
+              class="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg lg:px-gutter-xl py-section-sm lg:py-section-lg flex flex-col gap-gutter-xl"
+            >
+              <div class="max-w-2xl flex flex-col gap-gutter-sm">
+                <h2
+                  class="font-headline text-headline-lg-mobile md:text-headline-lg text-on-surface text-balance"
+                  data-design-text-token="headline-lg"
+                >
+                  Discover what you&#39;re craving
+                </h2>
+                <p
+                  class="font-body text-body-md text-on-surface-variant text-pretty"
+                  data-design-text-token="body-md"
+                >
+                  Start a conversation from a regional mood and let Genie narrow
+                  down the right meal.
+                </p>
+              </div>
+
+              <div
+                class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch"
+              >
+                <!-- South Indian -->
+                <!-- COMPONENT: card-interactive -->
+                <a
+                  href="#get-started"
+                  data-component-id="card-interactive"
+                  data-component-type="card"
+                  data-component-variant="interactive"
+                  data-category-prompt="South Indian meal with dosa and filter coffee"
+                  class="group flex flex-col overflow-hidden rounded-lg bg-surface-container border border-outline hover:border-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary h-full"
+                >
+                  <div
+                    class="relative aspect-[4/3] w-full overflow-hidden bg-surface-container-high"
+                  >
+                    <img
+                      src="/static/assets/food2.png"
+                      alt="Golden crispy masala dosa with coconut chutney and sambar on dark stoneware"
+                      class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-media-hover ease-media-hover"
+                    />
+                  </div>
+                  <header
+                    class="flex items-center justify-between gap-gutter-md p-gutter-lg flex-1"
+                  >
+                    <div class="flex flex-col gap-gutter-xs">
+                      <h3
+                        data-design-text-token="headline-md"
+                        class="font-headline text-headline-md text-on-surface group-hover:text-primary transition-colors duration-state-change ease-state-change"
+                      >
+                        South Indian
+                      </h3>
+                      <p
+                        data-design-text-token="body-sm"
+                        class="font-body text-body-sm text-on-surface-variant"
+                      >
+                        Crisp dosas, idlis &amp; coastal curries
+                      </p>
+                    </div>
+                    <span
+                      class="material-symbols-outlined text-title-lg text-on-surface-variant group-hover:text-primary transition-colors duration-state-change ease-state-change shrink-0"
+                      aria-hidden="true"
+                      >arrow_outward</span
+                    >
+                  </header>
+                </a>
+
+                <!-- North Indian -->
+                <a
+                  href="#get-started"
+                  data-component-id="card-interactive"
+                  data-component-type="card"
+                  data-component-variant="interactive"
+                  data-category-prompt="North Indian thali or tandoori meal"
+                  class="group flex flex-col overflow-hidden rounded-lg bg-surface-container border border-outline hover:border-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary h-full"
+                >
+                  <div
+                    class="relative aspect-[4/3] w-full overflow-hidden bg-surface-container-high"
+                  >
+                    <img
+                      src="/static/assets/food3.png"
+                      alt="Charred garlic naan and rich paneer tikka masala in a dark artisanal bowl"
+                      class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-media-hover ease-media-hover"
+                    />
+                  </div>
+                  <header
+                    class="flex items-center justify-between gap-gutter-md p-gutter-lg flex-1"
+                  >
+                    <div class="flex flex-col gap-gutter-xs">
+                      <h3
+                        data-design-text-token="headline-md"
+                        class="font-headline text-headline-md text-on-surface group-hover:text-primary transition-colors duration-state-change ease-state-change"
+                      >
+                        North Indian
+                      </h3>
+                      <p
+                        data-design-text-token="body-sm"
+                        class="font-body text-body-sm text-on-surface-variant"
+                      >
+                        Tandoori breads, rich gravies &amp; biryanis
+                      </p>
+                    </div>
+                    <span
+                      class="material-symbols-outlined text-title-lg text-on-surface-variant group-hover:text-primary transition-colors duration-state-change ease-state-change shrink-0"
+                      aria-hidden="true"
+                      >arrow_outward</span
+                    >
+                  </header>
+                </a>
+
+                <!-- Street Food -->
+                <a
+                  href="#get-started"
+                  data-component-id="card-interactive"
+                  data-component-type="card"
+                  data-component-variant="interactive"
+                  data-category-prompt="Evening Indian street food chaat"
+                  class="group flex flex-col overflow-hidden rounded-lg bg-surface-container border border-outline hover:border-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary h-full"
+                >
+                  <div
+                    class="relative aspect-[4/3] w-full overflow-hidden bg-surface-container-high"
+                  >
+                    <img
+                      src="/static/assets/food5.png"
+                      alt="Indian pani puri and crispy chaat with tamarind chutney and pomegranate seeds on a dark ceramic plate"
+                      class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-media-hover ease-media-hover"
+                    />
+                  </div>
+                  <header
+                    class="flex items-center justify-between gap-gutter-md p-gutter-lg flex-1"
+                  >
+                    <div class="flex flex-col gap-gutter-xs">
+                      <h3
+                        data-design-text-token="headline-md"
+                        class="font-headline text-headline-md text-on-surface group-hover:text-primary transition-colors duration-state-change ease-state-change"
+                      >
+                        Street Food
+                      </h3>
+                      <p
+                        data-design-text-token="body-sm"
+                        class="font-body text-body-sm text-on-surface-variant"
+                      >
+                        Chaat, pani puri &amp; evening favourites
+                      </p>
+                    </div>
+                    <span
+                      class="material-symbols-outlined text-title-lg text-on-surface-variant group-hover:text-primary transition-colors duration-state-change ease-state-change shrink-0"
+                      aria-hidden="true"
+                      >arrow_outward</span
+                    >
+                  </header>
+                </a>
+              </div>
+            </div>
+          </section>
+
+          <!-- Trust and Privacy -->
+          <section
+            aria-labelledby="trust-heading"
+            class="border-t border-outline"
+          >
+            <div
+              class="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg lg:px-gutter-xl py-section-sm"
+            >
+              <!-- COMPONENT: card-elevated -->
+              <article
+                data-component-id="card-elevated"
+                data-component-type="card"
+                data-component-variant="elevated"
+                class="flex flex-col gap-gutter-lg p-gutter-lg md:p-gutter-xl rounded-lg bg-surface-container border border-outline"
+              >
+                <header class="flex flex-col gap-gutter-xs max-w-2xl">
+                  <h2
+                    id="trust-heading"
+                    data-design-text-token="headline-md"
+                    class="font-headline text-headline-md text-on-surface"
+                  >
+                    Built around your preferences and control
+                  </h2>
+                  <p
+                    data-design-text-token="body-sm"
+                    class="font-body text-body-sm text-on-surface-variant text-pretty"
+                  >
+                    Twiggy Genie is an interactive prototype built for the India
+                    AI Open competition. All payments and deliveries are
+                    simulated, and no real purchase occurs.
+                  </p>
+                </header>
+
+                <div
+                  class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg pt-gutter-sm border-t border-outline"
+                >
+                  <div class="flex flex-col gap-gutter-xs">
+                    <h3
+                      class="font-title text-title-md text-on-surface flex items-center gap-gutter-sm"
+                      data-design-text-token="title-md"
+                    >
+                      <span
+                        class="material-symbols-outlined text-title-lg text-primary"
+                        aria-hidden="true"
+                        >tune</span
+                      >
+                      <span>Personalized dietary filtering</span>
+                    </h3>
+                    <p
+                      class="font-body text-body-sm text-on-surface-variant text-pretty"
+                      data-design-text-token="body-sm"
+                    >
+                      Recommendations adapt to your vegetarian, Jain, or allergy
+                      notes, though restaurant kitchens may still carry
+                      cross-contact risks.
+                    </p>
+                  </div>
+
+                  <div class="flex flex-col gap-gutter-xs">
+                    <h3
+                      class="font-title text-title-md text-on-surface flex items-center gap-gutter-sm"
+                      data-design-text-token="title-md"
+                    >
+                      <span
+                        class="material-symbols-outlined text-title-lg text-primary"
+                        aria-hidden="true"
+                        >account_balance_wallet</span
+                      >
+                      <span>Budget controls</span>
+                    </h3>
+                    <p
+                      class="font-body text-body-sm text-on-surface-variant text-pretty"
+                      data-design-text-token="body-sm"
+                    >
+                      Set a per-meal spending ceiling in conversation so Genie
+                      surfaces dishes that respect your budget.
+                    </p>
+                  </div>
+
+                  <div class="flex flex-col gap-gutter-xs">
+                    <h3
+                      class="font-title text-title-md text-on-surface flex items-center gap-gutter-sm"
+                      data-design-text-token="title-md"
+                    >
+                      <span
+                        class="material-symbols-outlined text-title-lg text-primary"
+                        aria-hidden="true"
+                        >verified_user</span
+                      >
+                      <span>Explicit order confirmation</span>
+                    </h3>
+                    <p
+                      class="font-body text-body-sm text-on-surface-variant text-pretty"
+                      data-design-text-token="body-sm"
+                    >
+                      Genie never places a simulated order automatically—you
+                      review every item and confirm before proceeding.
+                    </p>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+        </main>
+
+        <!-- Minimal Footer -->
+        <footer class="border-t border-outline bg-surface">
+          <div
+            class="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg lg:px-gutter-xl py-gutter-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-gutter-md"
+          >
+            <span
+              class="font-headline text-title-lg text-on-surface"
+              data-design-text-token="title-lg"
+              >Twiggy Genie</span
+            >
+            <nav
+              aria-label="Footer links"
+              class="flex flex-wrap items-center gap-gutter-lg"
+            >
+              <a
+                href="#how-it-works"
+                class="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm py-1"
+                data-design-text-token="label-md"
+                >About</a
+              >
+              <a
+                href="#trust-heading"
+                class="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm py-1"
+                data-design-text-token="label-md"
+                >Privacy</a
+              >
+              <a
+                href="#get-started"
+                class="font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm py-1"
+                data-design-text-token="label-md"
+                >Sign In</a
+              >
+            </nav>
+          </div>
+        </footer>
+      </div>
+    </div>
+    <section id="gate" hidden class="min-h-screen grid lg:grid-cols-2">
+      <aside
+        class="relative min-h-[260px] sm:min-h-[300px] lg:min-h-screen overflow-hidden bg-surface-container border-b lg:border-b-0 lg:border-r border-outline flex flex-col justify-between p-gutter-lg sm:p-gutter-xl lg:p-12"
+        data-stitch-vh="lg:min-h-screen===lg:min-h-screen"
+      >
+        <img
+          src="/static/assets/food10.png"
+          alt="Fragrant saffron biryani and smoky charred paneer tikka on dark obsidian stone lit with warm amber light"
+          class="absolute inset-0 w-full h-full object-cover"
+        />
+        <div
+          class="absolute inset-0 bg-gradient-to-t from-scrim/90 via-scrim/55 to-scrim/40"
+          aria-hidden="true"
+        ></div>
+
+        <!-- Brand Logo -->
+        <div class="relative z-10">
+          <a
+            href="/"
+            class="inline-flex items-center gap-gutter-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm py-1"
+          >
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              class="text-primary shrink-0"
+            >
+              <path
+                d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+            <span
+              class="font-headline text-title-lg tracking-tight text-on-surface"
+              data-design-text-token="title-lg"
+              >Twiggy Genie</span
+            >
+          </a>
+        </div>
+
+        <!-- Editorial Headline & Subtitle -->
+        <div
+          class="relative z-10 max-w-lg flex flex-col gap-gutter-sm pt-gutter-xl"
+        >
+          <h1
+            class="font-headline text-headline-lg-mobile md:text-display-lg text-on-surface text-balance"
+            data-design-text-token="display-lg"
+          >
+            Great food begins with a
+            <em class="italic text-primary font-normal">conversation</em>.
+          </h1>
+          <p
+            class="font-body text-body-md md:text-body-lg text-on-surface-variant text-pretty"
+            data-design-text-token="body-lg"
+          >
+            Your cravings, your preferences, your perfect meal.
+          </p>
+        </div>
+      </aside>
+      <div class="auth-column">
+        <a href="/" class="link">← Back to home</a>
+        <div class="auth-main">
+          <h2 id="auth-title">Create your account</h2>
+          <p class="muted" id="auth-subtitle">
+            Your preferences, ready for your next order.
+          </p>
+          <form id="signup">
+            <div class="field">
+              <label for="email">Email address</label
+              ><input
+                id="email"
+                name="email"
+                placeholder="you@example.com"
+                autocomplete="email"
+                type="email"
+                required
+              />
+            </div>
+            <div class="field">
+              <label for="password">Password (10+ characters)</label
+              ><input
+                id="password"
+                name="password"
+                minlength="10"
+                type="password"
+                autocomplete="new-password"
+                required
+                placeholder="At least 10 characters"
+              />
+            </div>
+            <button type="button" class="link" id="show-pass">
+              Show password
+            </button>
+            <div id="signup-city">
+              <div class="field">
+                <label for="repeat">Confirm password</label
+                ><input
+                  id="repeat"
+                  type="password"
+                  required
+                  autocomplete="new-password"
+                  placeholder="Re-enter your password"
+                />
+              </div>
+              <div class="field">
+                <label for="city">City</label
+                ><select id="city" name="city">
+                  <option>Bengaluru</option>
+                  <option>Mumbai</option>
+                  <option>Delhi</option>
+                  <option>Hyderabad</option>
+                  <option>Chennai</option>
+                  <option>Pune</option>
+                </select>
+              </div>
+            </div>
+            <button class="primary" id="auth-submit">Create account</button>
+          </form>
+          <div class="auth-switch">
+            <span id="auth-switch-text">Already have an account?</span>
+            <button class="quiet" id="login">Sign in</button>
+          </div>
+          <div class="auth-divider">or explore</div>
+          <button class="secondary" id="demo">Try demo account</button
+          ><small id="autherror" class="error form-msg" role="alert"></small>
+          <p class="muted auth-footer">
+            Prototype · No real payments or deliveries
+          </p>
+        </div>
+      </div>
+    </section>
+    <main id="app" hidden>
+      <header class="bar">
+        <button id="menu" aria-label="Navigation" class="icon">menu</button
+        ><button class="brand" data-view="chat"><em>✧</em> Twiggy Genie</button>
+        <nav>
+          <button data-view="chat">AI Assistant</button
+          ><button data-view="discover">Explore</button
+          ><button data-view="journal">My Orders</button>
+        </nav>
+        <button id="location" data-view="preferences"></button
+        ><small id="mode"><span id="mode-text">Connecting…</span></small
+        ><button id="go-cart" aria-label="Open cart">
+          <span class="icon">shopping_bag</span>
+          <span id="mobile-count">0</span></button
+        ><button id="logout" class="icon" aria-label="Sign out">logout</button>
+      </header>
+      <div class="workspace">
+        <aside id="rail">
+          <button id="new"><span class="icon">add</span>New conversation</button
+          ><button data-view="chat">
+            <span class="icon">auto_awesome</span>AI Assistant</button
+          ><button id="browse" data-view="discover">
+            <span class="icon">explore</span>Explore Food</button
+          ><button data-view="journal">
+            <span class="icon">receipt_long</span>Order History</button
+          ><button data-view="preferences">
+            <span class="icon">tune</span>Preferences</button
+          ><small>Prototype — simulated orders &amp; delivery.</small>
+        </aside>
+        <section id="chat" class="page">
+          <div class="strip">
+            <span class="icon">tune</span><span id="summary"></span
+            ><button class="link" data-view="preferences">
+              Edit preferences
+            </button>
+          </div>
+          <div id="messages" role="log">
+            <div
+              id="intro"
+              class="flex-1 max-w-4xl w-full mx-auto px-gutter-md sm:px-gutter-lg py-gutter-xl flex flex-col justify-center gap-gutter-xl"
+            >
+              <div
+                class="grid grid-cols-1 md:grid-cols-12 gap-gutter-lg items-center"
+              >
+                <div class="md:col-span-7 flex flex-col gap-gutter-sm">
+                  <h1
+                    class="font-headline text-display-lg-mobile md:text-display-lg text-on-surface text-balance"
+                    data-design-text-token="display-lg"
+                  >
+                    What are you
+                    <em class="italic text-primary font-normal">craving</em>
+                    today?
+                  </h1>
+                  <p
+                    class="font-body text-body-md md:text-body-lg text-on-surface-variant text-pretty max-w-prose"
+                    data-design-text-token="body-lg"
+                  >
+                    Tell me what you want. I&#39;ll find meals that match your
+                    taste, budget and preferences.
+                  </p>
+                </div>
+
+                <div class="md:col-span-5">
+                  <div
+                    class="overflow-hidden rounded-xl border border-outline bg-surface-container aspect-[4/3]"
+                  >
+                    <img
+                      src="/static/assets/food1.png"
+                      alt="Artisanal Indian thali with paneer curry, dal, rice, and roti on dark slate"
+                      class="w-full h-full object-cover"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Four Suggestion Cards -->
+              <div
+                class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md items-stretch"
+              >
+                <button
+                  data-msg="Spicy vegetarian meals under ₹300"
+                  data-bound
+                  data-component-id="card-interactive"
+                  data-component-type="card"
+                  data-component-variant="interactive"
+                  class="group flex items-center justify-between gap-gutter-md p-gutter-lg rounded-lg bg-surface-container border border-outline hover:border-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <div class="flex items-center gap-gutter-md">
+                    <span
+                      class="w-10 h-10 rounded-full bg-surface border border-outline flex items-center justify-center text-primary shrink-0"
+                    >
+                      <span
+                        class="material-symbols-outlined text-title-md"
+                        aria-hidden="true"
+                        >local_fire_department</span
+                      >
+                    </span>
+                    <span
+                      class="font-title text-title-md text-on-surface group-hover:text-primary transition-colors duration-state-change ease-state-change"
+                      data-design-text-token="title-md"
+                    >
+                      Spicy vegetarian meals under ₹300
+                    </span>
+                  </div>
+                  <span
+                    class="material-symbols-outlined text-title-md text-on-surface-variant group-hover:text-primary shrink-0"
+                    aria-hidden="true"
+                    >arrow_forward</span
+                  >
+                </button>
+
+                <button
+                  data-msg="Jain meals within 20 minutes"
+                  data-bound
+                  data-component-id="card-interactive"
+                  data-component-type="card"
+                  data-component-variant="interactive"
+                  class="group flex items-center justify-between gap-gutter-md p-gutter-lg rounded-lg bg-surface-container border border-outline hover:border-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <div class="flex items-center gap-gutter-md">
+                    <span
+                      class="w-10 h-10 rounded-full bg-surface border border-outline flex items-center justify-center text-primary shrink-0"
+                    >
+                      <span
+                        class="material-symbols-outlined text-title-md"
+                        aria-hidden="true"
+                        >schedule</span
+                      >
+                    </span>
+                    <span
+                      class="font-title text-title-md text-on-surface group-hover:text-primary transition-colors duration-state-change ease-state-change"
+                      data-design-text-token="title-md"
+                    >
+                      Jain meals within 20 minutes
+                    </span>
+                  </div>
+                  <span
+                    class="material-symbols-outlined text-title-md text-on-surface-variant group-hover:text-primary shrink-0"
+                    aria-hidden="true"
+                    >arrow_forward</span
+                  >
+                </button>
+
+                <button
+                  data-msg="Best-rated meals within my budget"
+                  data-bound
+                  data-component-id="card-interactive"
+                  data-component-type="card"
+                  data-component-variant="interactive"
+                  class="group flex items-center justify-between gap-gutter-md p-gutter-lg rounded-lg bg-surface-container border border-outline hover:border-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <div class="flex items-center gap-gutter-md">
+                    <span
+                      class="w-10 h-10 rounded-full bg-surface border border-outline flex items-center justify-center text-primary shrink-0"
+                    >
+                      <span
+                        class="material-symbols-outlined text-title-md"
+                        aria-hidden="true"
+                        >star_outline</span
+                      >
+                    </span>
+                    <span
+                      class="font-title text-title-md text-on-surface group-hover:text-primary transition-colors duration-state-change ease-state-change"
+                      data-design-text-token="title-md"
+                    >
+                      Best-rated meals within my budget
+                    </span>
+                  </div>
+                  <span
+                    class="material-symbols-outlined text-title-md text-on-surface-variant group-hover:text-primary shrink-0"
+                    aria-hidden="true"
+                    >arrow_forward</span
+                  >
+                </button>
+
+                <button
+                  id="intro-browse"
+                  data-bound
+                  data-component-id="card-interactive"
+                  data-component-type="card"
+                  data-component-variant="interactive"
+                  class="group flex items-center justify-between gap-gutter-md p-gutter-lg rounded-lg bg-surface-container border border-outline hover:border-primary transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <div class="flex items-center gap-gutter-md">
+                    <span
+                      class="w-10 h-10 rounded-full bg-surface border border-outline flex items-center justify-center text-primary shrink-0"
+                    >
+                      <span
+                        class="material-symbols-outlined text-title-md"
+                        aria-hidden="true"
+                        >explore</span
+                      >
+                    </span>
+                    <span
+                      class="font-title text-title-md text-on-surface group-hover:text-primary transition-colors duration-state-change ease-state-change"
+                      data-design-text-token="title-md"
+                    >
+                      Discover available dishes
+                    </span>
+                  </div>
+                  <span
+                    class="material-symbols-outlined text-title-md text-on-surface-variant group-hover:text-primary shrink-0"
+                    aria-hidden="true"
+                    >arrow_forward</span
+                  >
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="compose">
+            <form id="composer">
+              <span class="icon">auto_awesome</span
+              ><input
+                id="message"
+                aria-label="Ask Genie"
+                placeholder="Tell Genie what you are craving…"
+                required
+                maxlength="2000"
+              /><button id="send" aria-label="Send message">→</button>
+            </form>
+            <small id="metrics" role="status"
+              >Nothing is ordered without your confirmation.</small
+            >
+          </div>
+        </section>
+        <section id="discover" class="page" hidden>
+          <div class="hero">
+            <h1>Discover something <em>delicious.</em></h1>
+            <p>Explore meals that match your taste, preferences and budget.</p>
+            <form id="search">
+              <input
+                type="search"
+                id="query"
+                aria-label="Search dishes, restaurants or cuisines"
+                placeholder="Search dishes, restaurants or cuisines"
+              /><button>Search</button>
+            </form>
+          </div>
+          <div class="heading">
+            <h2>Explore by cuisine</h2>
+            <small>Illustrative photography</small>
+          </div>
+          <div id="categories"></div>
+          <div id="filters">
+            <button data-filter="max_price=300">Under ₹300</button
+            ><button data-filter="max_eta=30">Within 30 min</button
+            ><button data-filter="min_rating=4.5">Rating 4.5+</button
+            ><button data-filter="spicy">Spicy</button
+            ><button id="reset">Clear filters</button>
+          </div>
+          <small id="limits"></small>
+          <div id="results" aria-live="polite"></div>
+        </section>
+        <section id="journal" class="page" hidden>
+          <h1>Your culinary <em>journal</em></h1>
+          <div id="history"></div>
+        </section>
+        <section id="preferences" class="page" hidden>
+          <aside class="side" id="preferences-panel">
+            <div class="panel-head">
+              <h2>My preferences</h2>
+              <span class="panel-icon" aria-hidden="true">☷</span>
+            </div>
+            <p class="muted">Saving preferences clears your current cart.</p>
+            <form id="profile">
+              <div class="field">
+                <label for="p-city">City</label
+                ><select id="p-city" name="city">
+                  <option>Bengaluru</option>
+                  <option>Mumbai</option>
+                  <option>Delhi</option>
+                  <option>Hyderabad</option>
+                  <option>Chennai</option>
+                  <option>Pune</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="p-address">Delivery address</label
+                ><input
+                  id="p-address"
+                  name="address"
+                  placeholder="Area and address"
+                />
+              </div>
+              <div class="field">
+                <label for="p-diet">Diet</label
+                ><select id="p-diet" name="diet">
+                  <option value="veg">Vegetarian</option>
+                  <option value="jain">Jain</option>
+                  <option value="eggetarian">Eggetarian</option>
+                  <option value="nonveg">No restriction</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="p-allergens">Allergens to avoid</label
+                ><input
+                  id="p-allergens"
+                  name="allergens"
+                  placeholder="e.g. peanut, dairy"
+                /><small>Separate with commas.</small>
+              </div>
+              <div class="field">
+                <label for="p-budget">Default budget (₹)</label
+                ><input
+                  id="p-budget"
+                  name="budget"
+                  type="number"
+                  min="1"
+                  max="100000"
+                  required
+                />
+              </div>
+              <button class="secondary profile-save" id="save-profile">
+                Save preferences</button
+              ><small id="profilemsg" class="form-msg" role="status"></small>
+            </form>
+            <div class="profile-note">
+              Allergen checks use catalogue data. They cannot guarantee absence
+              of cross-contact in real kitchens.
+            </div>
+          </aside>
+        </section>
+      </div>
+    </main>
+    <dialog id="drawer">
+      <button class="close icon" aria-label="Close">close</button>
+      <aside class="cart" id="cart-panel">
+        <div class="panel-head">
+          <h2>Your cart</h2>
+          <small id="item-count">0 items</small>
+        </div>
+        <div id="items"></div>
+        <div class="cart-summary">
+          <small id="fee"></small>
+          <div class="total-row">
+            <span>Order total</span>
+            <div class="total" id="total">₹0</div>
+          </div>
+          <div class="budget-row">
+            <span id="budget">Budget —</span><span id="budget-remaining"></span>
+          </div>
+          <div
+            class="meter"
+            role="progressbar"
+            aria-label="Budget used"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <i id="bar" style="width: 0"></i>
+          </div>
+          <small id="eta">Estimated delivery —</small>
+        </div>
+        <button id="preview" disabled>Review order</button>
+        <div class="cart-note">You’ll confirm before placing an order.</div>
+        <small id="cartmsg" class="form-msg error" role="alert"></small>
+        <div class="tracking">
+          <div class="panel-head"><h2>Order tracking</h2></div>
+          <div id="tracking">
+            <div class="empty">
+              <div class="empty-icon" aria-hidden="true">◷</div>
+              <strong>No recent order</strong>
+              <p>Follow your simulated delivery here after checkout.</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </dialog>
+    <dialog id="detail">
+      <button class="close icon" aria-label="Close">close</button>
+      <div id="content"></div>
+    </dialog>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,1187 @@
+"use strict";
+const $ = (s) => document.querySelector(s);
+const el = (tag, text, cls) => {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+};
+const currency = (n) => "₹" + Number(n).toLocaleString("en-IN");
+let token = sessionStorage.getItem("twiggy_token"),
+  isBusy = false,
+  isMutating = false,
+  orderId = null,
+  profile = null,
+  cartData = null,
+  health = null,
+  authMode = "signup",
+  authBusy = false,
+  activePreview = null,
+  trackController = null,
+  catalogSequence = 0;
+async function api(path, method = "GET", body) {
+  const r = await fetch(path, {
+    method,
+    headers: {
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data;
+  try {
+    data = await r.json();
+  } catch {
+    throw Error("Server response unavailable. Try again.");
+  }
+  if (!r.ok)
+    throw Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : "Request failed. Check your details and try again.",
+    );
+  return data;
+}
+function scroll() {
+  const node = $("#messages");
+  node.scrollTop = node.scrollHeight;
+}
+function retirePreview(reason = "Request a new review to continue.") {
+  if (!activePreview) return;
+  const p = activePreview;
+  activePreview = null;
+  clearTimeout(p.timer);
+  p.box.classList.add("inactive");
+  p.yes.disabled = true;
+  p.no.disabled = true;
+  p.note.textContent = reason;
+}
+function controls() {
+  const locked = isBusy || isMutating;
+  $("#send").disabled = locked;
+  $("#send").textContent = isBusy ? "…" : "→";
+  $("#preview").disabled = locked || !cartData?.items.length;
+  $("#save-profile").disabled = locked;
+  $("#browse").disabled = locked;
+  $("#intro-browse").disabled = locked;
+  document
+    .querySelectorAll("[data-msg],.qty button,.dish-bottom button")
+    .forEach((b) => (b.disabled = locked));
+  if (activePreview) {
+    activePreview.yes.disabled = locked;
+    activePreview.no.disabled = locked;
+  }
+}
+function syncProfile() {
+  $("#location").textContent = "⌖ " + profile.city;
+  $("#summary").textContent = [
+    profile.city,
+    dietName(profile.diet),
+    currency(profile.budget) + " budget",
+  ].join("  |  ");
+  for (const k of ["city", "address", "diet", "budget"])
+    $("#profile").elements[k].value = profile[k] ?? "";
+  $("#profile").elements.allergens.value = profile.allergens.join(", ");
+}
+async function start(t) {
+  token = t;
+  profile = await api("/api/profile");
+  sessionStorage.setItem("twiggy_token", t);
+  syncProfile();
+  document.querySelector("#landing").hidden = true;
+  $("#gate").hidden = true;
+  show("chat");
+  $("#message").value = $("#genie-prompt-input").value;
+  if (health?.agent_mode === "demo")
+    $("#message").placeholder = "Search with ‘search dosa’ or explore the menu";
+  $("#app").hidden = false;
+  $("#logout").hidden = false;
+  await refresh();
+  try {
+    const orders = await api("/api/orders");
+    if (orders.length) {
+      orderId = orders[0].id;
+      renderOrder(orders[0]);
+      track();
+    }
+  } catch {
+    /* cart remains usable */
+  }
+}
+function setAuthMode(mode) {
+  authMode = mode;
+  const login = mode === "login";
+  $("#auth-title").textContent = login ? "Welcome back" : "Create your account";
+  $("#auth-subtitle").textContent = login
+    ? "Sign in to continue your food conversation."
+    : "Your preferences, ready for your next order.";
+  $("#auth-submit").textContent = login ? "Sign in" : "Create account";
+  $("#signup-city").hidden = login;
+  $("#repeat").disabled = login;
+  $("#password").autocomplete = login ? "current-password" : "new-password";
+  $("#auth-switch-text").textContent = login
+    ? "New to Twiggy Genie?"
+    : "Already have an account?";
+  $("#login").textContent = login ? "Create account" : "Sign in";
+  $("#autherror").textContent = "";
+}
+async function enter(kind) {
+  if (authBusy) return;
+  authBusy = true;
+  $("#autherror").textContent = "";
+  $("#auth-submit").disabled =
+    $("#login").disabled =
+    $("#demo").disabled =
+      true;
+  try {
+    const f = new FormData($("#signup"));
+    const body =
+      kind === "demo"
+        ? { city: "Bengaluru", diet: "veg", allergens: ["peanut"], budget: 500 }
+        : kind === "signup"
+          ? {
+              email: f.get("email"),
+              password: f.get("password"),
+              profile: { city: f.get("city"), diet: "veg", budget: 500 },
+            }
+          : { email: f.get("email"), password: f.get("password") };
+    const p = kind === "demo" ? "/api/eval/token" : "/api/" + kind;
+    await start((await api(p, "POST", body)).token);
+  } catch (e) {
+    $("#autherror").textContent = e.message;
+  } finally {
+    authBusy = false;
+    $("#auth-submit").disabled =
+      $("#login").disabled =
+      $("#demo").disabled =
+        false;
+  }
+}
+$("#signup").onsubmit = (e) => {
+  e.preventDefault();
+  if (authMode === "signup" && $("#repeat").value !== $("#password").value) {
+    $("#autherror").textContent = "Passwords do not match.";
+    return;
+  }
+  enter(authMode);
+};
+$("#login").onclick = () =>
+  setAuthMode(authMode === "signup" ? "login" : "signup");
+$("#demo").onclick = () => enter("demo");
+$("#logout").onclick = () => {
+  ask(
+    "Sign out of Twiggy Genie?",
+    "This ends your session on this device.",
+    "Sign out",
+    () => {
+      sessionStorage.removeItem("twiggy_token");
+      location.assign("/");
+    },
+  );
+};
+$("#profile").onsubmit = (e) => {
+  e.preventDefault();
+  if (cartData?.items.length)
+    ask(
+      "Save preferences?",
+      "This clears your cart and any pending review.",
+      "Save and clear cart",
+      saveProfile,
+    );
+  else saveProfile();
+};
+async function saveProfile() {
+  if (isBusy || isMutating) return;
+  isMutating = true;
+  controls();
+  const f = new FormData($("#profile"));
+  try {
+    profile = await api("/api/profile", "PUT", {
+      ...profile,
+      city: f.get("city"),
+      address: f.get("address"),
+      diet: f.get("diet"),
+      allergens: f
+        .get("allergens")
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean),
+      budget: Number(f.get("budget")),
+    });
+    syncProfile();
+    all(".turn .cards").forEach((n) => n.remove());
+    retirePreview("Preferences changed. Review again.");
+    $("#profilemsg").textContent = "Saved. Previous cart cleared.";
+    await refresh();
+  } catch (e) {
+    $("#profilemsg").textContent = e.message;
+  } finally {
+    isMutating = false;
+    controls();
+  }
+}
+function empty(icon, title, desc) {
+  const box = el("div", undefined, "empty");
+  const i = el("div", icon, "empty-icon");
+  i.setAttribute("aria-hidden", "true");
+  box.append(i, el("strong", title), el("p", desc));
+  return box;
+}
+async function refresh() {
+  try {
+    cartData = await api("/api/cart");
+    renderCart(cartData);
+  } catch (e) {
+    $("#cartmsg").textContent = e.message;
+  } finally {
+    controls();
+  }
+}
+function dietName(d) {
+  return (
+    {
+      veg: "Vegetarian",
+      jain: "Jain",
+      eggetarian: "Eggetarian",
+      nonveg: "No restriction",
+    }[d] || d
+  );
+}
+function renderCart(c) {
+  const box = $("#items");
+  box.replaceChildren();
+  const count = c.items.reduce((n, l) => n + l.quantity, 0);
+  $("#item-count").textContent = count + " item" + (count === 1 ? "" : "s");
+  $("#mobile-count").textContent = count;
+  if (!c.items.length)
+    box.append(
+      empty(
+        "▱",
+        "Your cart is empty",
+        "Ask Genie or browse the menu to add a dish.",
+      ),
+    );
+  if (!c.items.length)
+    box.querySelector(".empty").append(
+      action(
+        "Explore food",
+        () => {
+          drawer.close();
+          show("discover");
+        },
+        "link",
+      ),
+    );
+  for (const l of c.items) {
+    const row = el("div", undefined, "line"),
+      left = el("div"),
+      qty = el("div", undefined, "qty");
+    left.append(
+      el("strong", l.dish.name),
+      el("small", currency(l.dish.price) + " each"),
+    );
+    for (const delta of [-1, 1]) {
+      const b = el("button", delta < 0 ? "−" : "+");
+      b.setAttribute(
+        "aria-label",
+        (delta < 0 ? "Decrease " : "Increase ") + l.dish.name + " quantity",
+      );
+      b.onclick = () => editCart(l.dish.id, l.quantity + delta);
+      if (delta === -1) qty.append(b, el("span", String(l.quantity)));
+      else qty.append(b);
+    }
+    left.append(qty);
+    row.append(
+      photo(cover({}, l.dish)),
+      left,
+      el("span", currency(l.subtotal), "amount"),
+    );
+    box.append(row);
+  }
+  $("#fee").textContent = "Delivery fee · " + currency(c.delivery_fee);
+  $("#total").textContent = currency(c.total);
+  $("#budget").textContent = currency(c.budget) + " order limit";
+  $("#budget-remaining").textContent =
+    currency(Math.max(0, c.budget - c.total)) + " left";
+  $("#eta").textContent = c.items.length
+    ? "Estimated delivery · " + c.eta_minutes + " min"
+    : "Estimated delivery —";
+  const pct = Math.min(
+    100,
+    Math.round((c.total / Math.max(1, c.budget)) * 100),
+  );
+  $("#bar").style.width = pct + "%";
+  $(".meter").setAttribute("aria-valuenow", pct);
+  if (activePreview && activePreview.revision !== c.revision)
+    retirePreview("Cart changed. Review again.");
+  controls();
+}
+async function editCart(id, quantity) {
+  if (isBusy || isMutating) return;
+  isMutating = true;
+  controls();
+  $("#cartmsg").textContent = "";
+  try {
+    cartData = await api("/api/cart", "PUT", { dish_id: id, quantity });
+    retirePreview("Cart updated. Review again.");
+    renderCart(cartData);
+  } catch (e) {
+    $("#cartmsg").textContent = e.message;
+  } finally {
+    isMutating = false;
+    controls();
+  }
+}
+const steps = [
+  ["PLACED", "Order placed"],
+  ["ACCEPTED", "Accepted"],
+  ["PREPARING", "Preparing your meal"],
+  ["OUT_FOR_DELIVERY", "Out for delivery"],
+  ["DELIVERED", "Delivered"],
+];
+function renderOrder(o) {
+  const t = $("#tracking");
+  t.replaceChildren();
+  const meta = el("div", undefined, "order-meta");
+  meta.append(
+    el(
+      "strong",
+      o.status === "CANCELLED"
+        ? "Cancelled"
+        : steps.find((s) => s[0] === o.status)?.[1] || o.status,
+    ),
+    el("span", "Order #" + o.id.slice(0, 8) + " · " + currency(o.total)),
+    el("div", "Simulated delivery", "muted"),
+  );
+  meta.append(
+    el(
+      "small",
+      o.items.map((l) => l.quantity + " × " + l.dish.name).join(", "),
+    ),
+  );
+  t.append(meta);
+  if (!$("#journal").hidden) journal();
+  if (["PLACED", "ACCEPTED"].includes(o.status)) t.append(cancelAction(o));
+  const index = steps.findIndex((s) => s[0] === o.status);
+  if (o.status === "CANCELLED") return;
+  steps.forEach(([key, label], i) => {
+    const row = el(
+      "div",
+      undefined,
+      "status" + (i === index ? " active" : i < index ? " done" : ""),
+    );
+    row.append(
+      el(
+        "span",
+        i < index || (i === 4 && i === index) ? "✓" : i === index ? "●" : "",
+        "status-circle",
+      ),
+      el("span", label),
+    );
+    if (i === index) row.setAttribute("aria-current", "step");
+    t.append(row);
+  });
+}
+async function track() {
+  if (!orderId) return;
+  if (trackController) trackController.abort();
+  const id = orderId,
+    controller = new AbortController();
+  trackController = controller;
+  try {
+    const r = await fetch("/api/orders/" + id + "/events", {
+      headers: { Authorization: "Bearer " + token },
+      signal: controller.signal,
+    });
+    if (!r.ok) throw Error("tracking");
+    const reader = r.body.getReader(),
+      dec = new TextDecoder();
+    let buf = "",
+      last = null;
+    while (true) {
+      const x = await reader.read();
+      if (x.done) {
+        if (!["DELIVERED", "CANCELLED"].includes(last)) throw Error("tracking");
+        break;
+      }
+      buf += dec.decode(x.value, { stream: true });
+      const events = buf.split("\n\n");
+      buf = events.pop();
+      for (const e of events) {
+        if (!e.startsWith("data: ")) continue;
+        const o = JSON.parse(e.slice(6));
+        renderOrder(o);
+        if (last && o.status !== last) {
+          const label = steps.find((s) => s[0] === o.status)?.[1] || o.status;
+          $("#messages").append(el("div", "✓ " + label, "order-update"));
+          scroll();
+        }
+        last = o.status;
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError" && orderId === id)
+      try {
+        const latest = await api("/api/orders/" + id);
+        if (orderId !== id) return;
+        renderOrder(latest);
+        if (!["DELIVERED", "CANCELLED"].includes(latest.status))
+          $("#tracking").append(action("Live updates paused · Retry", track));
+      } catch {
+        $("#tracking").append(action("Connection lost · Retry", track));
+      }
+  }
+}
+// Render a deliberately limited Markdown subset with DOM text nodes, never raw HTML.
+function inline(node, text) {
+  const re = /(\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|`([^`\n]+)`)/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    node.append(document.createTextNode(text.slice(last, m.index)));
+    node.append(
+      el(
+        m[2] !== undefined ? "strong" : m[3] !== undefined ? "em" : "code",
+        m[2] ?? m[3] ?? m[4],
+      ),
+    );
+    last = m.index + m[0].length;
+  }
+  node.append(document.createTextNode(text.slice(last)));
+}
+function renderMarkdown(node, text) {
+  node.replaceChildren();
+  let list = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      list = null;
+      continue;
+    }
+    const m = line.match(/^(?:([-*])\s+|(\d+)\.\s+)(.*)$/);
+    if (m) {
+      const tag = m[2] ? "ol" : "ul";
+      if (!list || list.tagName.toLowerCase() !== tag) {
+        list = el(tag);
+        if (m[2]) list.start = Number(m[2]);
+        node.append(list);
+      }
+      const li = el("li");
+      inline(li, m[3]);
+      list.append(li);
+    } else {
+      list = null;
+      const heading = line.match(/^#{1,6}\s+(.*)$/);
+      const p = el(heading ? "h3" : "p");
+      inline(p, heading ? heading[1] : line);
+      node.append(p);
+    }
+  }
+}
+const toolNames = {
+  search_restaurants: "Searching restaurants",
+  get_menu: "Checking menu",
+  restrict_order: "Applying your preferences",
+  add_to_cart: "Adding to cart",
+  update_cart: "Updating cart",
+  swap_cart_item: "Replacing dish",
+  view_cart: "Checking cart",
+  preview_order: "Preparing order review",
+  place_order: "Placing order",
+  track_order: "Checking delivery",
+  confirm_large_order: "Checking second confirmation",
+  cancel_order: "Cancelling order",
+};
+function traceEvent(t, v) {
+  let row = t.running.find((x) => x.name === v.name && x.state === "running");
+  if (!row) {
+    const div = el("div", undefined, "trace-row");
+    const state = el("span");
+    div.append(
+      el("span", toolNames[v.name] || v.name.replaceAll("_", " ")),
+      state,
+    );
+    t.list.append(div);
+    row = { name: v.name, state: "running", div, label: state };
+    t.running.push(row);
+  }
+  if (v.type === "tool_start") {
+    row.label.textContent = "In progress";
+    t.trace.open = false;
+    t.summary.textContent = (toolNames[v.name] || "Working") + "…";
+  } else {
+    row.state = v.ok ? "done" : "blocked";
+    row.label.textContent = v.ok ? "Done" : "Blocked";
+    if (!v.ok) row.div.classList.add("blocked");
+    t.summary.textContent =
+      t.running.length +
+      " agent action" +
+      (t.running.length === 1 ? "" : "s") +
+      " · View details";
+  }
+  t.trace.hidden = false;
+}
+function newTurn(msg) {
+  $("#intro").hidden = true;
+  const wrap = el("div", undefined, "turn");
+  wrap.append(el("div", msg, "bubble user"));
+  const name = el("div", undefined, "agent-name");
+  name.append(el("span", "✳", "mini-mark"), el("span", "Genie"));
+  wrap.append(name);
+  const trace = el("details", undefined, "trace"),
+    summary = el("summary", "Working…"),
+    list = el("div", undefined, "trace-list");
+  trace.hidden = true;
+  trace.append(summary, list);
+  wrap.append(trace);
+  const assistant = el("div", undefined, "bubble assistant"),
+    waiting = el("div", undefined, "waiting");
+  waiting.append(
+    el("span", undefined, "spinner"),
+    el("span", "Finding the best options for you…"),
+  );
+  assistant.append(waiting);
+  wrap.append(assistant);
+  $("#messages").append(wrap);
+  scroll();
+  return {
+    wrap,
+    trace,
+    summary,
+    list,
+    running: [],
+    assistant,
+    text: "",
+    preview: null,
+  };
+}
+function makePreview(v, turn) {
+  retirePreview("Replaced by a newer review.");
+  const box = el("div", undefined, "preview");
+  box.append(
+    el("h2", v.final_step ? "Final confirmation" : "Review your order"),
+    el(
+      "small",
+      [
+        profile.address,
+        profile.city,
+        dietName(profile.diet),
+        currency(v.cart.budget) + " limit",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ),
+  );
+  for (const item of v.cart.items) {
+    const l = el("div", undefined, "preview-line");
+    l.append(
+      el("span", item.quantity + " × " + item.dish.name),
+      el("strong", currency(item.subtotal)),
+    );
+    box.append(l);
+  }
+  const total = el("div", undefined, "preview-total");
+  total.append(
+    el("span", "Total · " + v.cart.eta_minutes + " min"),
+    el("strong", currency(v.cart.total)),
+  );
+  box.append(total);
+  if (v.second)
+    box.append(
+      el("p", "Orders above ₹2,000 require a second confirmation.", "muted"),
+    );
+  const yes = el(
+      "button",
+      v.final_step
+        ? "Confirm and place order"
+        : v.second
+          ? "Confirm first step"
+          : "Confirm order",
+    ),
+    no = el("button", "Not now", "secondary"),
+    actions = el("div", undefined, "preview-actions"),
+    note = el(
+      "small",
+      "Review is valid for a limited time. No real payment.",
+      "expired",
+    );
+  actions.append(yes, no);
+  box.append(actions, note);
+  yes.onclick = () => send("yes");
+  no.onclick = () => send("no");
+  turn.wrap.append(box);
+  activePreview = {
+    box,
+    yes,
+    no,
+    note,
+    revision: v.cart.revision,
+    timer: setTimeout(
+      () => retirePreview("This review may have expired. Review again."),
+      295000,
+    ),
+  };
+  controls();
+}
+function handle(v, t) {
+  if (v.type === "tool_start" || v.type === "tool") traceEvent(t, v);
+  else if (v.type === "delta") {
+    t.text += v.text;
+    renderMarkdown(t.assistant, t.text);
+  } else if (v.type === "recommendations") {
+    const grid = el("div", undefined, "cards");
+    for (const r of v.cards) grid.append(dishCard(r, r.dish));
+    t.wrap.append(
+      el("small", "Matching dishes · Illustrative photography"),
+      grid,
+    );
+    controls();
+  } else if (v.type === "preview") {
+    t.preview = v;
+    makePreview(v, t);
+  } else if (v.type === "order") {
+    retirePreview("Order placed.");
+    orderId = v.order.id;
+    openDrawer(true);
+    renderOrder(v.order);
+    track();
+  } else if (v.type === "error") {
+    t.text += v.message;
+    renderMarkdown(t.assistant, t.text);
+    retirePreview("Request failed. Review again.");
+  } else if (v.type === "metrics") {
+    $("#metrics").textContent =
+      v.tool_calls +
+      " tool call" +
+      (v.tool_calls === 1 ? "" : "s") +
+      " · " +
+      (v.latency_ms / 1000).toFixed(2) +
+      " s · " +
+      (v.mode === "llm" ? "AI mode" : "Command demo");
+  }
+  scroll();
+}
+async function send(msg) {
+  if (isBusy || isMutating || !msg.trim()) return;
+  retirePreview("A new message was sent.");
+  isBusy = true;
+  controls();
+  $("#metrics").textContent = "Genie is working…";
+  $("#cartmsg").textContent = "";
+  const t = newTurn(msg.trim());
+  try {
+    const r = await fetch("/api/chat", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ message: msg.trim() }),
+    });
+    if (!r.ok) throw Error("Request failed");
+    const reader = r.body.getReader(),
+      dec = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) if (line.trim()) handle(JSON.parse(line), t);
+    }
+    buf += dec.decode();
+    if (buf.trim()) handle(JSON.parse(buf), t);
+    if (!t.text) renderMarkdown(t.assistant, "Please try again.");
+  } catch (e) {
+    renderMarkdown(t.assistant, "Something went wrong. Try again.");
+    $("#metrics").textContent = "Request incomplete";
+    retirePreview("Request interrupted. Review again.");
+  } finally {
+    isBusy = false;
+    await refresh();
+    scroll();
+    $("#message").focus({ preventScroll: true });
+  }
+}
+$("#composer").onsubmit = (e) => {
+  e.preventDefault();
+  if (isBusy || isMutating) return;
+  const v = $("#message").value.trim();
+  if (!v) return;
+  $("#message").value = "";
+  send(v);
+};
+$("#preview").onclick = () => {
+  $("#drawer").close();
+  show("chat");
+  send("preview order");
+};
+document
+  .querySelectorAll("[data-msg]")
+  .forEach((b) => (b.onclick = () => send(b.dataset.msg)));
+api("/health")
+  .then((h) => {
+    health = h;
+    $("#mode").classList.add("ready");
+    $("#mode-text").textContent =
+      h.agent_mode === "llm" ? "AI agent online" : "Command demo";
+    $("#mode").title =
+      h.restaurants + " restaurants · " + h.dishes + " dishes · " + h.catalog;
+  })
+  .catch(() => ($("#mode-text").textContent = "Server unavailable"));
+if (token)
+  start(token).catch(() => {
+    sessionStorage.removeItem("twiggy_token");
+    token = null;
+    $("#landing").hidden = false;
+    $("#app").hidden = true;
+    $("#logout").hidden = true;
+    $("#autherror").textContent = "Session expired. Please sign in again.";
+  });
+const all = (s) => document.querySelectorAll(s);
+const action = (label, fn, cls = "secondary") => {
+  const b = el("button", label, cls);
+  b.onclick = fn;
+  return b;
+};
+const promptInput = $("#genie-prompt-input");
+function gate(mode) {
+  $("#landing").hidden = true;
+  $("#gate").hidden = false;
+  setAuthMode(mode);
+  window.scrollTo(0, 0);
+}
+all('#landing a[href="#get-started"]').forEach(
+  (a) =>
+    (a.onclick = (e) => {
+      e.preventDefault();
+      if (a.dataset.categoryPrompt) {
+        promptInput.value = a.dataset.categoryPrompt;
+        promptInput.focus();
+      } else gate("login");
+    }),
+);
+all("[data-prompt-chip]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      promptInput.value = b.dataset.promptChip;
+      promptInput.focus();
+    }),
+);
+all("[data-action-trigger]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      gate("signup");
+      if (b.dataset.actionTrigger === "try-demo") enter("demo");
+    }),
+);
+$("#genie-search-form").onsubmit = (e) => {
+  e.preventDefault();
+  gate("signup");
+};
+$("#mobile-menu-toggle").onclick = (e) => {
+  const p = $("#mobile-nav-panel");
+  p.hidden = !p.hidden;
+  e.currentTarget.setAttribute("aria-expanded", String(!p.hidden));
+};
+$("#mobile-nav-panel").onclick = () => {
+  $("#mobile-nav-panel").hidden = true;
+  $("#mobile-menu-toggle").setAttribute("aria-expanded", "false");
+};
+$("#show-pass").onclick = (e) => {
+  let p = $("#password");
+  p.type = p.type === "text" ? "password" : "text";
+  e.target.textContent = p.type === "text" ? "Show password" : "Hide password";
+};
+function show(id) {
+  all(".page").forEach((p) => (p.hidden = p.id !== id));
+  all("[data-view]").forEach((b) =>
+    b.classList.toggle("current", b.dataset.view === id),
+  );
+  $("#rail").classList.remove("opened");
+  if (id === "discover") discover();
+  if (id === "journal") journal();
+  if (id !== "chat") $("#" + id).scrollTop = 0;
+  window.scrollTo(0, 0);
+}
+all("[data-view]").forEach((b) => (b.onclick = () => show(b.dataset.view)));
+$("#menu").onclick = () => $("#rail").classList.toggle("opened");
+$("#intro-browse").onclick = () => show("discover");
+$("#new").onclick = async () => {
+  if (isBusy || isMutating) return;
+  isMutating = true;
+  controls();
+  try {
+    await api("/api/chat/reset", "POST");
+  } catch (e) {
+    show("chat");
+    $("#metrics").textContent = e.message;
+    return;
+  } finally {
+    isMutating = false;
+    controls();
+  }
+  retirePreview();
+  all(".turn,.order-update").forEach((n) => n.remove());
+  $("#intro").hidden = false;
+  $("#message").value = "";
+  show("chat");
+  $("#messages").scrollTop = 0;
+  $("#metrics").textContent = "Cart and order limits retained.";
+};
+all(".close").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
+const drawer = $("#drawer"),
+  detail = $("#detail"),
+  content = $("#content");
+function openDrawer(tracking = false) {
+  drawer.classList.toggle("tracking-only", tracking);
+  detail.close();
+  if (!drawer.open) drawer.showModal();
+  drawer.scrollTop = 0;
+}
+$("#go-cart").onclick = () => {
+  openDrawer();
+  refresh();
+};
+function modal(...nodes) {
+  content.replaceChildren(...nodes);
+  if (!detail.open) detail.showModal();
+  detail.scrollTop = 0;
+}
+function ask(title, note, label, fn) {
+  const error = el("p", "", "error"),
+    ok = action(
+      label,
+      async () => {
+        ok.disabled = true;
+        try {
+          await fn();
+          detail.close();
+        } catch (e) {
+          error.textContent = e.message;
+          ok.disabled = false;
+        }
+      },
+      "primary",
+    );
+  modal(
+    el("h2", title),
+    el("p", note),
+    error,
+    ok,
+    action("Go back", () => detail.close()),
+  );
+}
+const categories = [
+  "South Indian",
+  "North Indian",
+  "Chinese",
+  "Street Food",
+  "Biryani",
+  "Desserts",
+];
+function photo(i) {
+  const img = el("img");
+  img.src = "/static/assets/food" + i + ".png";
+  img.alt = "";
+  img.loading = "lazy";
+  return img;
+}
+categories.forEach((c, i) => {
+  const b = action(
+    c,
+    () => {
+      $("#query").value = c;
+      discover();
+    },
+    "category",
+  );
+  b.prepend(photo(i + 2));
+  $("#categories").append(b);
+});
+$("#search").onsubmit = (e) => {
+  e.preventDefault();
+  discover();
+};
+$("#query").onsearch = () => {
+  if (!$("#query").value) discover();
+};
+all("[data-filter]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      b.classList.toggle("current");
+      b.setAttribute("aria-pressed", String(b.classList.contains("current")));
+      discover();
+    }),
+);
+$("#reset").onclick = () => {
+  $("#query").value = "";
+  all("[data-filter]").forEach((b) => {
+    b.classList.remove("current");
+    b.setAttribute("aria-pressed", "false");
+  });
+  discover();
+};
+function cover(r, d) {
+  const s = [d?.name, r.cuisine].join(" ");
+  return /biryani/i.test(s)
+    ? 6
+    : /dosa|south|idli/i.test(s)
+      ? 2
+      : /noodle|chinese|asian/i.test(s)
+        ? 4
+        : /chaat|street/i.test(s)
+          ? 5
+          : /dessert|sweet|jamun/i.test(s)
+            ? 7
+            : /paneer|north/i.test(s)
+              ? 3
+              : 10;
+}
+function dishCard(r, d) {
+  const box = el("article", undefined, "card"),
+    add = action(
+      "+ Add",
+      async () => {
+        if (isBusy || isMutating) return;
+        const q =
+          cartData?.items.find((l) => l.dish.id === d.id)?.quantity || 0;
+        await editCart(d.id, q + 1);
+        openDrawer();
+      },
+      "primary",
+    );
+  const inspect = () =>
+    modal(
+      photo(cover(r, d)),
+      el("h2", d.name),
+      el("p", r.name + " · " + currency(d.price)),
+      el(
+        "p",
+        dietName(d.diet) +
+          " · " +
+          d.spice +
+          " · " +
+          d.prep_minutes +
+          " min prep",
+      ),
+      el(
+        "p",
+        "Listed allergens: " +
+          (d.allergens?.join(", ") ||
+            (d.allergens ? "None listed" : "Unknown")),
+      ),
+      el("small", "Catalogue data cannot rule out cross-contact."),
+      action("Add to cart", () => add.click(), "primary"),
+    );
+  const head = action(d.name, inspect, "dish");
+  head.prepend(photo(cover(r, d)));
+  const foot = el("div", undefined, "dish-bottom");
+  foot.append(el("strong", currency(d.price)), add);
+  box.append(
+    head,
+    action(
+      r.name,
+      () => {
+        show("discover");
+        menuFor(r);
+      },
+      "link",
+    ),
+    el(
+      "small",
+      dietName(d.diet) + " · " + d.spice + " · " + d.prep_minutes + " min prep",
+    ),
+    foot,
+  );
+  return box;
+}
+const results = $("#results");
+async function menuFor(r) {
+  const seq = ++catalogSequence;
+  results.textContent = "Loading menu…";
+  results.scrollIntoView();
+  try {
+    const dishes = await api(
+      "/api/restaurants/" + encodeURIComponent(r.id) + "/menu",
+    );
+    if (seq !== catalogSequence) return;
+    const grid = el("div", undefined, "cards");
+    results.replaceChildren(
+      action("← Back to results", discover, "link"),
+      el("h2", r.name),
+      el("p", r.cuisine + " · ★ " + r.rating + " · " + r.city),
+      grid,
+    );
+    dishes.forEach((d) => grid.append(dishCard(r, d)));
+    if (!dishes.length) grid.append(el("p", "No eligible dishes available."));
+    results.scrollIntoView();
+  } catch (e) {
+    if (seq === catalogSequence)
+      results.replaceChildren(
+        el("p", e.message),
+        action("Retry", () => menuFor(r)),
+      );
+  }
+}
+async function discover() {
+  const seq = ++catalogSequence,
+    params = new URLSearchParams(),
+    query = $("#query").value.trim();
+  if (query) params.set("query", query);
+  let spicy = false;
+  all("[data-filter].current").forEach((b) => {
+    const [key, val] = b.dataset.filter.split("=");
+    if (key === "spicy") spicy = true;
+    else params.set(key, val);
+  });
+  $("#limits").textContent = [
+    profile.city,
+    dietName(profile.diet),
+    currency(cartData?.budget ?? profile.budget) + " order limit",
+    ...profile.allergens.map((a) => "No " + a),
+  ].join(" · ");
+  results.textContent = "Finding meals…";
+  try {
+    const hits = await api("/api/restaurants?" + params);
+    if (seq !== catalogSequence) return;
+    if (spicy)
+      for (const r of hits)
+        r.matching_dishes = r.matching_dishes.filter(
+          (d) => d.spice_level >= 4 || d.spice === "hot",
+        );
+    const rows = hits.filter((r) => r.matching_dishes.length);
+    if (!rows.length) {
+      results.replaceChildren(
+        empty(
+          "⌕",
+          "No matching dishes",
+          "Try another search or check your saved preferences.",
+        ),
+      );
+      return;
+    }
+    const grid = el("div", undefined, "cards"),
+      list = el("div", undefined, "cards");
+    results.replaceChildren(
+      el("h2", query ? "Results for “" + query + "”" : "Recommended for you"),
+      grid,
+      el("h2", "Restaurants near you"),
+      list,
+    );
+    for (const r of rows) {
+      const b = action(r.name, () => menuFor(r), "card restaurant");
+      b.prepend(photo(cover(r)));
+      b.append(
+        el(
+          "small",
+          r.cuisine +
+            " · ★ " +
+            r.rating +
+            " · From " +
+            currency(r.matching_dishes[0].price),
+        ),
+      );
+      list.append(b);
+    }
+    const matches = rows
+      .flatMap((r) => r.matching_dishes.map((d, i) => ({ r, d, i })))
+      .sort((a, b) => a.i - b.i);
+    let n = 0;
+    function more() {
+      matches
+        .slice(n, n + 6)
+        .forEach(({ r, d }) => grid.append(dishCard(r, d)));
+      n += 6;
+      next.hidden = n >= matches.length;
+    }
+    const next = action("Show more dishes", more);
+    grid.after(next);
+    more();
+  } catch (e) {
+    if (seq === catalogSequence)
+      results.replaceChildren(el("p", e.message), action("Retry", discover));
+  }
+}
+async function journal() {
+  const box = $("#history");
+  box.textContent = "Loading orders…";
+  try {
+    const orders = await api("/api/orders");
+    box.replaceChildren();
+    if (!orders.length)
+      box.append(
+        empty("◇", "No orders yet", "Your simulated orders will appear here."),
+        action("Explore food", () => show("discover"), "primary"),
+      );
+    for (const o of orders) {
+      const title = o.items
+        .map((l) => l.quantity + " × " + l.dish.name)
+        .join(", ");
+      const row = el("article", undefined, "record");
+      const status = steps.find((s) => s[0] === o.status)?.[1] || "Cancelled";
+      row.append(
+        el(
+          "small",
+          new Date(o.placed_at * 1000).toLocaleString() + " · " + status,
+        ),
+        el("h3", title),
+        el("strong", currency(o.total)),
+        action("Order details", () => {
+          modal(
+            el("h2", "Order #" + o.id.slice(0, 8)),
+            el("p", status),
+            ...o.items.map((l) =>
+              el(
+                "p",
+                l.quantity + " × " + l.dish.name + " · " + currency(l.subtotal),
+              ),
+            ),
+            el("strong", "Total " + currency(o.total)),
+            action("Track order", () => {
+              orderId = o.id;
+              renderOrder(o);
+              track();
+              openDrawer(true);
+            }),
+          );
+        }),
+      );
+      row.append(
+        action("Order again", () =>
+          ask(
+            "Review this meal again?",
+            title +
+              ". Genie will check current prices, availability and your preferences. Your cart must be empty.",
+            "Check and add to cart",
+            async () => {
+              if (isBusy || isMutating)
+                throw Error("Please wait for the current request.");
+              cartData = await api("/api/orders/" + o.id + "/reorder", "POST");
+              renderCart(cartData);
+              openDrawer();
+            },
+          ),
+        ),
+      );
+      box.append(row);
+    }
+  } catch (e) {
+    box.replaceChildren(el("p", e.message), action("Retry", journal));
+  }
+}
+function cancelAction(o) {
+  return action("Cancel order", () =>
+    ask(
+      "Cancel this order?",
+      "Order #" + o.id.slice(0, 8) + " · " + currency(o.total),
+      "Confirm cancellation",
+      async () => {
+        const updated = await api("/api/orders/" + o.id + "/cancel", "POST");
+        trackController?.abort();
+        renderOrder(updated);
+        journal();
+      },
+    ),
+  );
+}

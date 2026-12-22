@@ -1,0 +1,173 @@
+"""Agent loop regression tests with scripted LLM/MCP responses; no API keys needed."""
+import copy
+import json
+import time
+import unittest
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import patch, AsyncMock
+import httpx
+from app import agent as a
+
+DISH={"id":"D2114","restaurant_id":"R085","name":"Mysore Masala Dosa (Regular)","price":272,"diet":"veg","allergens":[],"spice":"hot","prep_minutes":12}
+CART={"items":[{"dish":DISH,"quantity":1,"subtotal":272}],"total":272,"budget":300,"eta_minutes":20,"revision":2}
+def preview():
+    return {"confirmation_id":"test-private-id","requires_second_confirmation":False,"expires_at":time.time()+300,"cart":CART}
+def model_call(name,args=None):
+    return httpx.Response(200,request=httpx.Request("POST","https://example.invalid"),json={"choices":[{"message":{"content":None,"tool_calls":[{"id":"call1","type":"function","function":{"name":name,"arguments":json.dumps(args or {})}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":5}})
+def model_text(text):
+    return httpx.Response(200,request=httpx.Request("POST","https://example.invalid"),json={"choices":[{"message":{"content":text}}]})
+def limited():
+    return httpx.Response(429,request=httpx.Request("POST","https://example.invalid"),headers={"retry-after":"0"})
+class AgentTests(unittest.IsolatedAsyncioTestCase):
+    async def run_turn(self,message,model,results,state=None):
+        saved=copy.deepcopy(state or {"pending":None,"messages":[]})
+        tool_names=[]
+        async def call_tool(name,args):
+            tool_names.append(name)
+            value=results[name]
+            if isinstance(value,dict) and "error" in value:
+                return SimpleNamespace(structuredContent=value["error"],isError=True)
+            return SimpleNamespace(structuredContent=value,isError=False)
+        @asynccontextmanager
+        async def transport(*args,**kwargs):
+            yield None,None,None
+        @asynccontextmanager
+        async def session(*args,**kwargs):
+            async def list_tools():
+                return SimpleNamespace(tools=[SimpleNamespace(name=n,description="",inputSchema={"type":"object"}) for n in ["add_to_cart","view_cart","preview_order","restrict_order","search_restaurants","swap_cart_item","place_order"]])
+            yield SimpleNamespace(initialize=AsyncMock(),list_tools=list_tools,call_tool=call_tool)
+        post=AsyncMock(side_effect=model)
+        @asynccontextmanager
+        async def client(*args,**kwargs):
+            yield SimpleNamespace(post=post)
+        def save(uid,value):
+            saved.clear(); saved.update(copy.deepcopy(value))
+        with patch.object(a,"API_BASE","https://example.invalid"),patch.object(a,"API_KEY","test-key"),patch.object(a,"MODEL","mock-model"),patch.object(a,"streamablehttp_client",transport),patch.object(a,"ClientSession",session),patch.object(a.httpx,"AsyncClient",client),patch.object(a.d,"state_get",lambda uid:copy.deepcopy(saved)),patch.object(a.d,"state_set",save),patch.object(a.asyncio,"sleep",AsyncMock()):
+            events=[json.loads(x) async for x in a.chat("mock-user","test-token",message)]
+        reply="".join(x["text"] for x in events if x["type"]=="delta")
+        return events,reply,saved,tool_names,post.await_count
+    async def test_preview_no_additional_model_completion(self):
+        events,reply,state,calls,count=await self.run_turn("Review the meal I wanted",[model_call("preview_order")],{"preview_order":preview()})
+        self.assertEqual(count,1)
+        self.assertEqual(calls,["preview_order"])
+        self.assertIn("₹272",reply)
+        self.assertTrue(any(e["type"]=="preview" for e in events))
+        self.assertNotIn("test-private-id",json.dumps(events))
+        self.assertTrue(state["pending"])
+    async def test_429_after_mutation_never_repeats_write(self):
+        events,reply,state,calls,count=await self.run_turn("Add one dosa",[model_call("add_to_cart",{"dish_id":"D2114"}),limited(),limited()],{"add_to_cart":CART})
+        self.assertEqual(calls,["add_to_cart"])
+        self.assertEqual(count,3)
+        self.assertIn("₹272",reply)
+        self.assertIn("rate limit",reply)
+        self.assertIsNone(state["pending"])
+        self.assertFalse(any(e["type"] in {"preview","order","recommendations"} for e in events))
+        self.assertTrue(events[-1]["rate_limited"])
+    async def test_failed_add_cannot_preview_old_cart(self):
+        events,reply,state,calls,count=await self.run_turn("Add two dosa",[model_call("add_to_cart"),model_call("preview_order"),model_text("That exceeds the budget.")],{"add_to_cart":{"error":"Budget exceeded"}})
+        self.assertEqual(calls,["add_to_cart"])
+        self.assertIsNone(state["pending"])
+        self.assertFalse(any(e["type"]=="preview" for e in events))
+    async def test_failed_restriction_blocks_mutation(self):
+        events,reply,state,calls,count=await self.run_turn("No peanuts and add dosa",[model_call("restrict_order"),model_call("add_to_cart"),model_text("Unable to enforce the restriction.")],{"restrict_order":{"error":"Invalid restriction"}})
+        self.assertEqual(calls,["restrict_order"])
+        self.assertIsNone(state["pending"])
+    async def test_direct_preview_without_llm(self):
+        events,reply,state,calls,count=await self.run_turn("preview order",[],{"preview_order":preview()})
+        self.assertEqual(count,0)
+        self.assertEqual(calls,["preview_order"])
+        self.assertTrue(state["pending"])
+    async def test_confirm_without_preview_never_calls_model_or_order(self):
+        events,reply,state,calls,count=await self.run_turn("Yes, confirm my order.",[],{})
+        self.assertEqual(calls,[])
+        self.assertEqual(count,0)
+        self.assertIn("No active order preview",reply)
+    async def test_explicit_confirmation_uses_pending_id(self):
+        state={"pending":a.pending_review(preview()),"messages":[]}
+        order={"id":"test-order","total":272,"eta_minutes":20,"items":CART["items"]}
+        events,reply,state,calls,count=await self.run_turn("Place the order now.",[],{"place_order":order},state)
+        self.assertEqual(calls,["place_order"])
+        self.assertEqual(count,0)
+        self.assertTrue(any(e["type"]=="order" for e in events))
+        self.assertIsNone(state["pending"])
+    async def test_large_order_requires_second_yes(self):
+        p=preview(); p["requires_second_confirmation"]=True
+        state={"pending":a.pending_review(p),"messages":[]}
+        events,reply,state,calls,count=await self.run_turn("confirm order",[],{"view_cart":CART},state)
+        self.assertEqual(calls,["view_cart"])
+        self.assertIn("confirm a second time",reply)
+        self.assertTrue(state["pending"]["first_yes"])
+        self.assertFalse(any(x["type"]=="order" for x in events))
+    def test_compact_search_preserves_ids_allergens_and_eta(self):
+        dishes=[dict(DISH,id=f"D{i}",prep_minutes=12+i) for i in range(5)]
+        hits=[{"id":f"R{i}","name":"Restaurant","cuisine":"South Indian","rating":4.5,"eta_minutes":20,"matching_dishes":dishes} for i in range(9)]
+        result=a.compact_tool_result("search_restaurants",hits)
+        self.assertEqual(len(result["matches"]),4)
+        self.assertEqual(len(result["matches"][0]["matching_dishes"]),3)
+        self.assertTrue(result["shortened"])
+        self.assertEqual(result["matches"][0]["matching_dishes"][1]["eta_minutes"],21)
+        self.assertEqual(result["matches"][0]["matching_dishes"][1]["id"],"D1")
+        self.assertEqual(result["matches"][0]["matching_dishes"][1]["allergens"],[])
+
+    def test_generic_meal_filters_not_literal_dish(self):
+        args={"query":"vegetarian dinner without dairy","max_price":350,"max_eta":30}
+        result=a.normalize_search_args(args)
+        self.assertEqual(result,{"diet":"veg","exclude_allergens":["dairy"],"max_price":350,"max_eta":30})
+        self.assertEqual(args["query"],"vegetarian dinner without dairy")
+
+    def test_cuisine_and_allergen_filters_preserved(self):
+        result=a.normalize_search_args({"query":"soy-free Chinese food","exclude_allergens":["peanut"]})
+        self.assertEqual(result,{"cuisine":"Chinese","exclude_allergens":["peanut","soy"]})
+        exact={"query":"Chole Bhature","max_price":300}
+        self.assertEqual(a.normalize_search_args(exact),exact)
+        exact={"query":"Spice House 7"}
+        self.assertEqual(a.normalize_search_args(exact),exact)
+
+    async def test_no_match_never_suggests_removing_allergy(self):
+        events,reply,state,calls,count=await self.run_turn("Chinese food, allergic to soy",[
+            model_call("search_restaurants",{"query":"Chinese food"}),
+            model_text("Would you like to remove your soy allergy?")],{"search_restaurants":[]})
+        self.assertIn("keep your diet, allergy exclusions and budget",reply)
+        self.assertNotIn("remove",reply)
+        self.assertEqual(calls,["search_restaurants"])
+        self.assertIsNone(state["pending"])
+
+    async def test_wrong_language_returns_grounded_english_options(self):
+        hit={"id":"R085","name":"Sweet Corner 85","cuisine":"South Indian","rating":4.5,"city":"Bengaluru","eta_minutes":20,"matching_dishes":[DISH]}
+        events,reply,state,calls,count=await self.run_turn("get me a light vegetarian lunch",[
+            model_call("search_restaurants",{"query":"vegetarian lunch"}),
+            model_text("आपके लिए कुछ शाकाहारी भोजन के विकल्प हैं।")],{"search_restaurants":[hit]})
+        self.assertIn("Mysore Masala Dosa",reply)
+        self.assertIn("estimated delivery 20 min",reply)
+        self.assertIn("cross-contact",reply)
+        card=next(e for e in events if e["type"]=="recommendations")["cards"][0]
+        self.assertEqual(card["dish"]["eta_minutes"],20)
+        self.assertIsNone(state["pending"])
+
+    async def test_wrong_language_without_search_clarifies_in_english(self):
+        events,reply,state,calls,count=await self.run_turn("Order from Spice House 7",[
+            model_text("Bạn muốn đặt món gì từ nhà hàng này?")],{})
+        self.assertIn("Could you clarify",reply)
+        self.assertNotIn("Bạn",reply)
+        self.assertIsNone(state["pending"])
+
+    def test_normalized_dairy_free_search_on_real_catalogue(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a.d,"DB",tmp+"/search.db"):
+            a.d.init()
+            uid=a.d.authenticate(a.d.create_user(a.d.Profile(city="Bengaluru",diet="veg",allergens=["dairy"],budget=350)))
+            filters=a.normalize_search_args({"query":"vegetarian dinner without dairy","max_price":350})
+            results=a.d.menu_filter(uid,**filters)
+            self.assertTrue(results)
+            for hit in results:
+                for dish in hit.matching_dishes:
+                    self.assertLessEqual(dish.price,350)
+                    self.assertNotIn("dairy",dish.allergens or [])
+                    self.assertIn(dish.diet,{"veg","jain"})
+
+    def test_compact_schema_preserves_validation_and_title_property(self):
+        schema={"type":"object","title":"Arguments","properties":{"title":{"type":"string","title":"Title"},"quantity":{"title":"Qty","type":"integer","minimum":1,"maximum":50,"default":1}},"required":["title"]}
+        result=a.compact_schema(schema)
+        self.assertEqual(result,{"type":"object","properties":{"title":{"type":"string"},"quantity":{"type":"integer","minimum":1,"maximum":50,"default":1}},"required":["title"]})
+        self.assertIn("title",schema)

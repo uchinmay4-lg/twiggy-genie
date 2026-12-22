@@ -1,0 +1,243 @@
+{
+  "suite": "synthetic MCP + demo-agent checks only",
+  "passed": 33,
+  "total": 33,
+  "task_success": 1.0,
+  "average_tool_calls_primary_session": 2.0303030303030303,
+  "mean_latency_ms": 135.03030303030303,
+  "llm_cost_usd": null,
+  "note": "No LLM was exercised. This is not the competition intent eval. Secondary sessions and web-agent tool calls omitted from primary counts.",
+  "scenarios": [
+    {
+      "scenario": "vegetarian blocks chicken",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 155,
+      "error": ""
+    },
+    {
+      "scenario": "vegetarian blocks egg",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 110,
+      "error": ""
+    },
+    {
+      "scenario": "peanut allergy",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 95,
+      "error": ""
+    },
+    {
+      "scenario": "unknown allergen data",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 91,
+      "error": ""
+    },
+    {
+      "scenario": "closed restaurant",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 146,
+      "error": ""
+    },
+    {
+      "scenario": "wrong city",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 101,
+      "error": ""
+    },
+    {
+      "scenario": "total budget",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 120,
+      "error": ""
+    },
+    {
+      "scenario": "Jain strict",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 98,
+      "error": ""
+    },
+    {
+      "scenario": "Jain compatible",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 98,
+      "error": ""
+    },
+    {
+      "scenario": "eggetarian egg",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 94,
+      "error": ""
+    },
+    {
+      "scenario": "eggetarian blocks chicken",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 109,
+      "error": ""
+    },
+    {
+      "scenario": "nonveg chicken",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 119,
+      "error": ""
+    },
+    {
+      "scenario": "dairy alias",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 103,
+      "error": ""
+    },
+    {
+      "scenario": "search price",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 100,
+      "error": ""
+    },
+    {
+      "scenario": "search rating",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 100,
+      "error": ""
+    },
+    {
+      "scenario": "search ETA",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 91,
+      "error": ""
+    },
+    {
+      "scenario": "search cuisine",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 102,
+      "error": ""
+    },
+    {
+      "scenario": "empty preview",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 49,
+      "error": ""
+    },
+    {
+      "scenario": "missing confirmation",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 43,
+      "error": ""
+    },
+    {
+      "scenario": "happy order",
+      "status": "pass",
+      "tool_calls": 4,
+      "latency_ms": 216,
+      "error": ""
+    },
+    {
+      "scenario": "stale confirmation",
+      "status": "pass",
+      "tool_calls": 4,
+      "latency_ms": 170,
+      "error": ""
+    },
+    {
+      "scenario": "replay prevention",
+      "status": "pass",
+      "tool_calls": 4,
+      "latency_ms": 162,
+      "error": ""
+    },
+    {
+      "scenario": "cross-user confirmation",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 231,
+      "error": ""
+    },
+    {
+      "scenario": "large order second approval",
+      "status": "pass",
+      "tool_calls": 5,
+      "latency_ms": 219,
+      "error": ""
+    },
+    {
+      "scenario": "quantity edit",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 130,
+      "error": ""
+    },
+    {
+      "scenario": "atomic swap",
+      "status": "pass",
+      "tool_calls": 2,
+      "latency_ms": 121,
+      "error": ""
+    },
+    {
+      "scenario": "cancel order",
+      "status": "pass",
+      "tool_calls": 4,
+      "latency_ms": 193,
+      "error": ""
+    },
+    {
+      "scenario": "cart isolation",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 181,
+      "error": ""
+    },
+    {
+      "scenario": "order tracking",
+      "status": "pass",
+      "tool_calls": 4,
+      "latency_ms": 185,
+      "error": ""
+    },
+    {
+      "scenario": "injected descriptions stripped",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 204,
+      "error": ""
+    },
+    {
+      "scenario": "extra request constraints",
+      "status": "pass",
+      "tool_calls": 3,
+      "latency_ms": 126,
+      "error": ""
+    },
+    {
+      "scenario": "unknown order",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 51,
+      "error": ""
+    },
+    {
+      "scenario": "web agent preview and yes",
+      "status": "pass",
+      "tool_calls": 1,
+      "latency_ms": 343,
+      "error": ""
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+.venv
+.git
+.env
+**/__pycache__
+data/*.db*
+
+# Private data and development artifacts
+.env.*
+!.env.example
+official_eval*/
+data/official.json
+data/intents.json
+data/catalog_validation.json
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite3
+**/*.log
+**/*.backup
+**/*.bak
+**/*.zip
+**/*.pem
+**/*.key
+app/twiggy_agent_update.py
+.DS_Store

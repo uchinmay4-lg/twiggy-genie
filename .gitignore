@@ -1,0 +1,28 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+data/*.db*
+results*.json
+.DS_Store
+
+# Dataset supplied for competition; do not publish without permission.
+data/official.json
+data/intents.json
+data/catalog_validation.json
+
+# Private evaluation and local artifacts
+official_eval*/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+*.backup
+*.bak
+*.zip
+.env.*
+!.env.example
+*.pem
+*.key
+app/twiggy_agent_update.py
