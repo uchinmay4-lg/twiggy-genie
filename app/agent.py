@@ -89,6 +89,47 @@ def budget_request(query):
         filters["exclude_allergens"] = [excluded]
     return cap, filters, ({"cuisine": "Desserts"} if category.startswith("dessert") else {})
 
+def group_or_restaurant(query):
+    bulk = re.fullmatch(
+        r"(?:(?:order|get me|find|show me) )?([2-9]|[1-4][0-9]|50) (?:servings of )?"
+        r"((?:(?:chicken|veg|vegetable|paneer|egg|mutton|mushroom|masala) )?"
+        r"(?:biryanis?|fried rice|dosas?|noodles|sandwiches|sandwich|pizzas?|burgers?|thalis?|pulaos?))"
+        r"(?: for (?:the )?(?:office|team|party|group))?(?: please)?", query)
+    if bulk:
+        dish = re.sub(r"sandwiches$", "sandwich", bulk[2])
+        return int(bulk[1]), dish if dish.endswith("noodles") else dish.removesuffix("s")
+    named = re.fullmatch(
+        r"(?:order from|recommend something from|show me options from) "
+        r"([a-z0-9][a-z0-9 &'’]{0,68}?) (?:whatever they recommend|their specials|their recommendations|please suggest something)", query)
+    if named:
+        return 1, named[1]
+
+def group_reply(hits, count, target, remaining):
+    if count == 1:
+        matches = [h for h in hits if d.norm(h["name"]) == target]
+        if len(matches) != 1:
+            return ("I couldn't identify a single matching restaurant with eligible dishes within your budget. "
+                    "Could you check the name or choose another restaurant? Nothing was added.")
+        choices = recommendation_cards(matches)
+        return ("These are catalogue matches. I can't verify a restaurant endorsement. "
+                + grounded_options(choices)) if choices else SAFE_NO_MATCH
+    options = []
+    for hit in hits:
+        dishes = hit["matching_dishes"]
+        if not dishes:
+            continue
+        travel = hit["eta_minutes"] - min(x["prep_minutes"] for x in dishes)
+        for dish in dishes:
+            name = d.norm(dish["name"]).split(" (")[0]
+            if (name == target or name.endswith(" " + target)) and 0 < dish["price"] * count <= remaining:
+                options.append(dict(hit, matching_dishes=[dish], eta_minutes=travel+dish["prep_minutes"]))
+                break
+    if not options:
+        return (f"With ₹{remaining} left, {count} servings must cost at most ₹{remaining//count} each. "
+                "I couldn't find a match within that limit. Would you like fewer servings or another dish? "
+                "Nothing was added or ordered.")
+    return serving_reply(recommendation_cards(options),count)
+
 def serving_search(query):
     match = re.fullmatch(
         r"((?:(?:chicken|veg|vegetable|paneer|egg|mutton|mushroom|masala) )?"
@@ -345,6 +386,23 @@ async def chat(uid,token,message):
                                          + grounded_options(cards)) if cards else "What would feel light to you, a salad or a smaller portion?"
                             else:
                                 reply = "Catalogue search failed. Please try again."
+                    elif first and (lookup := group_or_restaurant(query)):
+                        direct = True
+                        count, target = lookup
+                        cart = await call("view_cart")
+                        valid = (isinstance(cart,dict) and "error" not in cart and type(cart.get("budget")) is int
+                                 and type(cart.get("total")) is int and cart["total"] >= 0)
+                        yield event("tool",name="view_cart",ok=valid)
+                        if not valid:
+                            reply = "I couldn't check your cart budget. Please try again."
+                        elif cart["budget"] - cart["total"] < count:
+                            reply = "There isn't enough budget left. Would you like to review your cart?"
+                        else:
+                            remaining = cart["budget"] - cart["total"]
+                            hits = await call("search_restaurants", {"query":target,"max_price":remaining//count,"limit":50})
+                            yield event("tool",name="search_restaurants",ok=isinstance(hits,list))
+                            reply = (group_reply(hits,count,target,remaining) if isinstance(hits,list)
+                                     else "Catalogue search failed. Please try again.")
                     elif request:
                         filters, count = request
                         profile = await call("get_profile")
