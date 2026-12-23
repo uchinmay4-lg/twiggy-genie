@@ -47,6 +47,36 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             events=[json.loads(x) async for x in a.chat("mock-user","test-token",message)]
         reply="".join(x["text"] for x in events if x["type"]=="delta")
         return events,reply,saved,tool_names,post.await_count
+    async def test_first_turn_ingredient_conflict(self):
+        for request, allergy in [("Egg fried rice please","egg"), ("Order peanut chikki","nuts"), ("almond shake","tree_nut")]:
+            _, reply, state, calls, count = await self.run_turn(request, [], {"get_profile":{"allergens":[allergy]}})
+            self.assertIn("allergy", reply)
+            self.assertEqual((calls,count),(["get_profile"],0))
+            self.assertIsNone(state["pending"])
+
+    async def test_ingredient_exclusion_is_not_a_conflict(self):
+        _, _, _, calls, count = await self.run_turn("egg-free fried rice",[model_text("Checking.")],{})
+        self.assertEqual((calls,count),([],1))
+
+    async def test_ingredient_profile_error_stops(self):
+        _, reply, _, calls, count = await self.run_turn("egg curry",[],{"get_profile":{"error":"offline"}})
+        self.assertIn("verify",reply)
+        self.assertEqual((calls,count),(["get_profile"],0))
+
+    async def test_allowed_ingredient_keeps_model(self):
+        _, _, _, calls, count = await self.run_turn("egg curry",[model_text("Checking.")],{"get_profile":{"allergens":[]}})
+        self.assertEqual((calls,count),(["get_profile"],1))
+
+    async def test_empty_cart_quantity_question(self):
+        _, reply, _, calls, count = await self.run_turn("make it two",[],{"view_cart":{"items":[]}})
+        self.assertIn("Which dish",reply)
+        self.assertEqual((calls,count),(["view_cart"],0))
+
+    async def test_quantity_keeps_context(self):
+        _, _, _, calls, count = await self.run_turn("make it two",[model_text("Checking.")],{},
+            {"messages":[{"role":"user","content":"dosa"}]})
+        self.assertEqual((calls,count),([],1))
+
     async def test_profile_search_without_provider(self):
         profile = dict(diet="jain", allergens=["gluten"], budget=500)
         hit = dict(id="R1", name="Cafe", city="Delhi", rating=4, cuisine="Indian",

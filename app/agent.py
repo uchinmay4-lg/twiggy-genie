@@ -201,7 +201,31 @@ async def chat(uid,token,message):
                     # Only shortcut first-turn searches already covered by the saved profile.
                     direct = False
                     query = d.norm(message.replace(",", " ").rstrip("?.! "))
-                    if (not state.get("messages") and
+                    # First-turn requests only. Leave exclusions and contextual changes to the existing flow.
+                    first = not state.get("messages")
+                    ingredient = re.fullmatch(
+                        r"(?:(?:please |add |order |some |a |an ))*(egg|eggs|milk|peanut|soy|soya|almond|cashew) "
+                        r"(?:[a-z]+ ){0,3}(?:rice|curry|noodles|sandwich|shake|soup|salad|toast|biryani|roll|chikki)(?: please)?",
+                        query)
+                    if first and ingredient and not re.search(r"(?<![a-z])(?:free|without|no|avoid|not|allergic|alternative|substitute)(?![a-z])", query):
+                        profile = await call("get_profile")
+                        valid = isinstance(profile, dict) and isinstance(profile.get("allergens"), list) and "error" not in profile
+                        yield event("tool", name="get_profile", ok=valid)
+                        if not valid:
+                            direct = True
+                            reply = "I couldn't verify your allergy settings. Please check your profile before ordering."
+                        elif d.allergen(ingredient[1]) in d.allergen_set(profile["allergens"]):
+                            direct = True
+                            reply = (f"Your profile lists an allergy to {d.allergen(ingredient[1])}. "
+                                     "I won't add that dish. Would you like me to look for an alternative?")
+                    elif first and re.fullmatch(r"make (?:it|that) (?:[1-9][0-9]?|one|two|three|four|five)(?: please)?", query):
+                        cart = await call("view_cart")
+                        valid = isinstance(cart, dict) and isinstance(cart.get("items"), list) and "error" not in cart
+                        yield event("tool", name="view_cart", ok=valid)
+                        if not valid or not cart["items"]:
+                            direct = True
+                            reply = "Which dish do you mean? Please tell me its name."
+                    elif (not state.get("messages") and
                         re.fullmatch(r"(?:jain|veg|vegetarian) (?:food|meals?|dishes|options) (?:[a-z ]+)", query)):
                         filters = normalize_search_args({"query": query})
                         if set(filters) == {"diet", "exclude_allergens"}:
