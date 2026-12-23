@@ -341,6 +341,9 @@ const steps = [
 ];
 function renderOrder(o) {
   const t = $("#tracking");
+  t.closest(".tracking")?.classList.toggle(
+    "finished-order", ["DELIVERED", "CANCELLED"].includes(o.status),
+  );
   t.replaceChildren();
   const meta = el("div", undefined, "order-meta");
   meta.append(
