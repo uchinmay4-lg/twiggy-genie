@@ -47,6 +47,29 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             events=[json.loads(x) async for x in a.chat("mock-user","test-token",message)]
         reply="".join(x["text"] for x in events if x["type"]=="delta")
         return events,reply,saved,tool_names,post.await_count
+    async def test_profile_search_without_provider(self):
+        profile = dict(diet="jain", allergens=["gluten"], budget=500)
+        hit = dict(id="R1", name="Cafe", city="Delhi", rating=4, cuisine="Indian",
+                   eta_minutes=20, matching_dishes=[dict(DISH, diet="jain")])
+        events, reply, _, calls, count = await self.run_turn("Jain food, gluten-free", [],
+            {"get_profile":profile, "search_restaurants":[hit]})
+        self.assertEqual((calls,count), (["get_profile","search_restaurants"],0))
+        self.assertIn("Cafe",reply)
+        self.assertTrue(any(e["type"]=="recommendations" for e in events))
+
+    async def test_direct_search_error(self):
+        profile = dict(diet="veg", allergens=["milk"], budget=300)
+        _, reply, _, calls, count = await self.run_turn("vegetarian meals without dairy", [],
+            {"get_profile":profile, "search_restaurants":{"error":"offline"}})
+        self.assertIn("failed",reply)
+        self.assertEqual(count,0)
+        self.assertEqual(calls,["get_profile","search_restaurants"])
+
+    async def test_new_exclusion_keeps_normal_flow(self):
+        _, _, _, calls, count = await self.run_turn("Jain food, gluten free", [model_text("Checking.")],
+            {"get_profile":dict(diet="jain", allergens=[], budget=500)})
+        self.assertEqual(count,1)
+
     async def test_preview_no_additional_model_completion(self):
         events,reply,state,calls,count=await self.run_turn("Review the meal I wanted",[model_call("preview_order")],{"preview_order":preview()})
         self.assertEqual(count,1)

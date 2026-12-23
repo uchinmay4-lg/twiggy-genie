@@ -198,7 +198,28 @@ async def chat(uid,token,message):
                     pending=None
                     state["pending"]=None
                     d.state_set(uid,state)
-                    if API_BASE and API_KEY and MODEL:
+                    # Only shortcut first-turn searches already covered by the saved profile.
+                    direct = False
+                    query = d.norm(message.replace(",", " ").rstrip("?.! "))
+                    if (not state.get("messages") and
+                        re.fullmatch(r"(?:jain|veg|vegetarian) (?:food|meals?|dishes|options) (?:[a-z ]+)", query)):
+                        filters = normalize_search_args({"query": query})
+                        if set(filters) == {"diet", "exclude_allergens"}:
+                            profile = await call("get_profile")
+                            valid = isinstance(profile, dict) and "error" not in profile and "budget" in profile
+                            yield event("tool", name="get_profile", ok=valid)
+                            if (valid and profile.get("diet") == filters["diet"] and
+                                d.allergen_set(filters["exclude_allergens"]) <= d.allergen_set(profile.get("allergens", []))):
+                                direct = True
+                                hits = await call("search_restaurants", dict(filters, max_price=profile["budget"]))
+                                yield event("tool", name="search_restaurants", ok=isinstance(hits, list))
+                                cards = recommendation_cards(hits)
+                                reply = grounded_options(cards) if cards else SAFE_NO_MATCH
+                                if not isinstance(hits, list):
+                                    reply = "Catalogue search failed. Please try again."
+                    if direct:
+                        pass
+                    elif API_BASE and API_KEY and MODEL:
                         available=(await session.list_tools()).tools
                         forbidden={"place_order","confirm_large_order","cancel_order","clear_cart"}
                         tools=[{"type":"function","function":{"name":t.name,"description":t.description or "","parameters":compact_schema(t.inputSchema)}} for t in available if t.name not in forbidden]
