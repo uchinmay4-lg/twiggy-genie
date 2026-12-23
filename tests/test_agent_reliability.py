@@ -47,6 +47,43 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             events=[json.loads(x) async for x in a.chat("mock-user","test-token",message)]
         reply="".join(x["text"] for x in events if x["type"]=="delta")
         return events,reply,saved,tool_names,post.await_count
+    async def test_shellfish_refusal_before_mutation(self):
+        for text in ["I want prawn curry", "grilled shrimp", "order crab soup", "lobster"]:
+            _,reply,state,calls,count = await self.run_turn(text, [], {"get_profile":{"allergens":["shellfish"]}})
+            self.assertIn("alternative",reply)
+            self.assertEqual((calls,count),(["get_profile"],0))
+            self.assertIsNone(state["pending"])
+
+    async def test_shellfish_without_conflict_keeps_model(self):
+        _,_,_,calls,count = await self.run_turn("shrimp noodles",[model_text("Checking.")],{"get_profile":{"allergens":[]}})
+        self.assertEqual(count,1)
+
+    def test_shellfish_not_negated(self):
+        for text in ["no crab", "prawn free curry", "without shrimp", "vegan lobster"]:
+            self.assertIsNone(a.explicit_shellfish(text))
+
+    async def test_vague_food_clarification(self):
+        _,reply,_,calls,count = await self.run_turn("recommend something tasty",[],{})
+        self.assertIn("?",reply)
+        self.assertEqual((calls,count),([],0))
+
+    def test_high_value_checkout_requires_approval_in_database(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a.d,"DB",tmp+"/approval.db"):
+            a.d.init()
+            uid=a.d.authenticate(a.d.create_user(a.d.Profile(city="Bengaluru",diet="veg",budget=10000)))
+            dish=a.d.menu_filter(uid)[0].matching_dishes[0]
+            qty=2000//dish.price+1
+            cart=a.d.modify(uid,dish.id,qty)
+            preview=a.d.preview(uid)
+            self.assertTrue(preview.requires_second_confirmation)
+            with self.assertRaisesRegex(a.d.RuleError,"second confirmation"):
+                a.d.place(uid,preview.confirmation_id)
+            self.assertFalse(a.d.past_orders(uid))
+            approval=a.d.confirm_large(uid,preview.confirmation_id)
+            order=a.d.place(uid,preview.confirmation_id,approval.approval_id)
+            self.assertEqual(order.total,cart.total)
+
     def test_serving_parser(self):
         self.assertEqual(a.serving_search("paneer pulao for three"),({"query":"paneer pulao"},3))
         self.assertIsNone(a.serving_search("no chicken biryani for two"))

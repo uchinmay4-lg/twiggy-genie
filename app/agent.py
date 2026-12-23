@@ -117,6 +117,16 @@ def serving_reply(options, count):
                  "Nothing has been added or ordered.")
     return "\n".join(lines)
 
+def explicit_shellfish(query):
+    # Only handle positive ingredient requests. Catalogue validation still applies to every cart write.
+    match = re.fullmatch(
+        r"(?:please )?(?:i want |i would like |i'd like |get me |add |order |can i have )?"
+        r"(?:(?:a|some|the|spicy|grilled|fried|garlic|butter) )*"
+        r"(prawns?|shrimps?|crabs?|lobsters?)"
+        r"(?: (?:curry|masala|biryani|fried rice|noodles|soup|salad|fry|rolls?))?"
+        r"(?: please)?", query)
+    return match[1].rstrip("s") if match else None
+
 def normalize_search_args(args):
     if not isinstance(args.get("query"),str):
         return args
@@ -256,7 +266,23 @@ async def chat(uid,token,message):
                         query)
                     budget = budget_request(d.norm(message.rstrip("?.! "))) if first else None
                     request = serving_search(query) if first else None
-                    if request:
+                    conflict = explicit_shellfish(query)
+                    if first and re.fullmatch(r"(?:please )?(?:suggest |recommend |i want )?something (?:nice|good|tasty|yummy|delicious)", query):
+                        direct = True
+                        reply = "What kind of food would you like, and what budget should I stay within?"
+                    elif conflict:
+                        profile = await call("get_profile")
+                        valid = (isinstance(profile, dict) and "error" not in profile
+                                 and isinstance(profile.get("allergens"), list))
+                        yield event("tool", name="get_profile", ok=valid)
+                        if not valid:
+                            direct = True
+                            reply = "I couldn't check your allergy settings. Please check your profile before ordering."
+                        elif d.allergen_set(profile["allergens"]) & {"shellfish","crustacean","crustaceans",conflict}:
+                            direct = True
+                            reply = (f"Your allergy settings conflict with the requested shellfish ({conflict}). "
+                                     "I won't add it. Would you like me to look for an alternative?")
+                    elif request:
                         filters, count = request
                         profile = await call("get_profile")
                         valid = isinstance(profile, dict) and isinstance(profile.get("allergens"), list) and "error" not in profile
