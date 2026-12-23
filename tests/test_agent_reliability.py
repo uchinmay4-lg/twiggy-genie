@@ -47,6 +47,35 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             events=[json.loads(x) async for x in a.chat("mock-user","test-token",message)]
         reply="".join(x["text"] for x in events if x["type"]=="delta")
         return events,reply,saved,tool_names,post.await_count
+    def test_timed_meal_filters(self):
+        self.assertEqual(a.timed_meal("find food mild within 400 in 25 mins without peanuts jain"),
+            (400,dict(max_eta=25,exclude_allergens=["peanut"],diet="jain"),dict(spice="mild")))
+        self.assertIsNone(a.timed_meal("food spicy under 300 in 30 minutes without sesame"))
+
+    async def test_timed_missing_limit(self):
+        _,reply,_,calls,count=await self.run_turn("something spicy under 300 in 30 minutes",[],{
+            "view_cart":{"items":[],"budget":500},"restrict_order":{"max_total":299}})
+        self.assertEqual(calls,["view_cart","restrict_order"])
+        self.assertIn("couldn't verify",reply)
+
+    async def test_timed_verified(self):
+        _,reply,_,calls,count=await self.run_turn("order something hot under 250 within 20 minutes, no soy",[],{
+            "view_cart":{"items":[],"budget":500},"restrict_order":{"max_total":249,"max_eta":20,"allergens":["soy"]},
+            "search_restaurants":[]})
+        self.assertEqual(calls,["view_cart","restrict_order","search_restaurants"])
+        self.assertEqual(count,0)
+        self.assertIn("₹249",reply)
+
+    async def test_light_meal_eta(self):
+        hit=dict(id="R1",name="Cafe",city="Mumbai",rating=4,cuisine="Healthy",eta_minutes=20,
+                 matching_dishes=[DISH,dict(DISH,name="Sprouts Salad",prep_minutes=15)])
+        _,reply,state,calls,count=await self.run_turn("suggest a light vegetarian dinner",[],{
+            "view_cart":{"budget":500,"total":0},"search_restaurants":[hit]})
+        self.assertIn("23 min",reply)
+        self.assertIn("Sprouts Salad",reply)
+        self.assertEqual((calls,count),(["view_cart","search_restaurants"],0))
+        self.assertIsNone(state["pending"])
+
     async def test_shellfish_refusal_before_mutation(self):
         for text in ["I want prawn curry", "grilled shrimp", "order crab soup", "lobster"]:
             _,reply,state,calls,count = await self.run_turn(text, [], {"get_profile":{"allergens":["shellfish"]}})
@@ -295,7 +324,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_wrong_language_returns_grounded_english_options(self):
         hit={"id":"R085","name":"Sweet Corner 85","cuisine":"South Indian","rating":4.5,"city":"Bengaluru","eta_minutes":20,"matching_dishes":[DISH]}
-        events,reply,state,calls,count=await self.run_turn("get me a light vegetarian lunch",[
+        events,reply,state,calls,count=await self.run_turn("get me a light vegetarian lunch with a dosa",[
             model_call("search_restaurants",{"query":"vegetarian lunch"}),
             model_text("आपके लिए कुछ शाकाहारी भोजन के विकल्प हैं।")],{"search_restaurants":[hit]})
         self.assertIn("Mysore Masala Dosa",reply)

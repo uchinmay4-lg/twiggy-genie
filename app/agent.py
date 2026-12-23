@@ -127,6 +127,47 @@ def explicit_shellfish(query):
         r"(?: please)?", query)
     return match[1].rstrip("s") if match else None
 
+def timed_meal(query):
+    match = re.fullmatch(
+        r"(?:(?:order|get me|find|suggest) )?(?:something|a meal|food) "
+        r"(spicy|hot|mild) (under|within|up to) ₹? *([1-9][0-9]{0,4}) "
+        r"(?:that arrives in|delivered within|within|in) ([1-9][0-9]{0,2}) (?:mins?|minutes?)"
+        r"(?: (?:no|without) (peanuts?|tree nuts|dairy|gluten|eggs?|soy|shellfish))?"
+        r"(?: (?:i am |i'm )?(veg|vegetarian|jain|eggetarian))?", query)
+    if not match:
+        return None
+    spice, bound, price, minutes, allergy, diet = match.groups()
+    cap = int(price) - int(bound == "under")
+    if cap < 1:
+        return None
+    filters = {"max_eta": int(minutes)}
+    if allergy:
+        filters["exclude_allergens"] = [d.allergen(allergy)]
+    if diet:
+        filters["diet"] = "veg" if diet == "vegetarian" else diet
+    return cap, filters, {"spice":"mild" if spice == "mild" else "hot"}
+
+def light_meal(query):
+    match = re.fullmatch(
+        r"(?:(?:get me|suggest|find|show me|i want) )?(?:a )?light "
+        r"(jain|vegetarian|veg|eggetarian) (?:breakfast|lunch|dinner|meal)(?: please)?", query)
+    if match:
+        return "veg" if match[1] == "vegetarian" else match[1]
+
+def lighter_options(hits):
+    # Dish names are hints only. Keep the original travel-time component.
+    ranked = []
+    for hit in hits:
+        dishes = hit["matching_dishes"]
+        if not dishes:
+            continue
+        travel = hit["eta_minutes"] - min(x["prep_minutes"] for x in dishes)
+        for dish in dishes:
+            if re.search(r"\b(salad|sprouts|idli|soup|khichdi|poha|upma)\b", d.norm(dish["name"])):
+                ranked.append(dict(hit,matching_dishes=[dish],eta_minutes=travel+dish["prep_minutes"]))
+                break
+    return recommendation_cards(ranked)
+
 def normalize_search_args(args):
     if not isinstance(args.get("query"),str):
         return args
@@ -265,6 +306,9 @@ async def chat(uid,token,message):
                         r"(?:[a-z]+ ){0,3}(?:rice|curry|noodles|sandwich|shake|soup|salad|toast|biryani|roll|chikki)(?: please)?",
                         query)
                     budget = budget_request(d.norm(message.rstrip("?.! "))) if first else None
+                    if first and not budget:
+                        budget = timed_meal(query)
+                    light = light_meal(query) if first else None
                     request = serving_search(query) if first else None
                     conflict = explicit_shellfish(query)
                     if first and re.fullmatch(r"(?:please )?(?:suggest |recommend |i want )?something (?:nice|good|tasty|yummy|delicious)", query):
@@ -282,6 +326,25 @@ async def chat(uid,token,message):
                             direct = True
                             reply = (f"Your allergy settings conflict with the requested shellfish ({conflict}). "
                                      "I won't add it. Would you like me to look for an alternative?")
+                    elif light:
+                        direct = True
+                        cart = await call("view_cart")
+                        valid = (isinstance(cart, dict) and type(cart.get("budget")) is int
+                                 and type(cart.get("total")) is int and cart["total"] >= 0 and "error" not in cart)
+                        yield event("tool", name="view_cart", ok=valid)
+                        if not valid:
+                            reply = "I couldn't check the remaining budget. Please review your cart."
+                        elif cart["budget"] <= cart["total"]:
+                            reply = "There is no remaining budget. Would you like to review your cart?"
+                        else:
+                            hits = await call("search_restaurants", {"diet":light,"max_price":cart["budget"]-cart["total"]})
+                            yield event("tool",name="search_restaurants",ok=isinstance(hits,list))
+                            if isinstance(hits,list):
+                                cards = lighter_options(hits)
+                                reply = ("I used dish names to suggest lighter options. Calorie data is unavailable. "
+                                         + grounded_options(cards)) if cards else "What would feel light to you, a salad or a smaller portion?"
+                            else:
+                                reply = "Catalogue search failed. Please try again."
                     elif request:
                         filters, count = request
                         profile = await call("get_profile")
@@ -334,6 +397,10 @@ async def chat(uid,token,message):
                             limit = await call("restrict_order", dict(filters, max_total=cap))
                             ok = (isinstance(limit, dict) and "error" not in limit
                                   and type(limit.get("max_total")) is int and 0 < limit["max_total"] <= cap)
+                            if ok and "max_eta" in filters:
+                                ok = (type(limit.get("max_eta")) is int and 0 < limit["max_eta"] <= filters["max_eta"]
+                                      and (not filters.get("diet") or filters["diet"] in (limit.get("diets") or []))
+                                      and d.allergen_set(filters.get("exclude_allergens", [])) <= d.allergen_set(limit.get("allergens") or []))
                             yield event("tool", name="restrict_order", ok=ok)
                             if not ok:
                                 reply = "I couldn't verify the order restrictions. Please check your cart before continuing."
