@@ -47,6 +47,38 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             events=[json.loads(x) async for x in a.chat("mock-user","test-token",message)]
         reply="".join(x["text"] for x in events if x["type"]=="delta")
         return events,reply,saved,tool_names,post.await_count
+    def test_serving_parser(self):
+        self.assertEqual(a.serving_search("paneer pulao for three"),({"query":"paneer pulao"},3))
+        self.assertIsNone(a.serving_search("no chicken biryani for two"))
+        self.assertIsNone(a.serving_search("dosa for two without milk"))
+        self.assertEqual(a.serving_search("chinese food i am allergic to soy")[0]["exclude_allergens"],["soy"])
+
+    async def test_serving_cost(self):
+        hit=dict(id="R1",name="Cafe",cuisine="Indian",city="Delhi",rating=4,eta_minutes=20,matching_dishes=[DISH])
+        _, reply, state, calls, count=await self.run_turn("masala dosa for two",[],{
+            "get_profile":{"allergens":[]}, "view_cart":{"budget":600,"total":56},"search_restaurants":[hit]})
+        self.assertIn("2 × ₹272 = ₹544",reply)
+        self.assertEqual(calls,["get_profile","view_cart","search_restaurants"])
+        self.assertIsNone(state["pending"])
+        self.assertEqual(count,0)
+
+    async def test_serving_no_room(self):
+        _,reply,_,calls,count=await self.run_turn("pizza for 3",[],{
+            "get_profile":{"allergens":[]}, "view_cart":{"budget":500,"total":499}})
+        self.assertEqual(calls,["get_profile","view_cart"])
+        self.assertIn("budget",reply)
+
+    async def test_cuisine_existing_allergy(self):
+        _,reply,_,calls,count=await self.run_turn("Chinese food, I am allergic to soy",[],{
+            "get_profile":{"allergens":["soya"]},"view_cart":{"budget":500,"total":0},"search_restaurants":[]})
+        self.assertEqual(reply,a.SAFE_NO_MATCH)
+        self.assertEqual(count,0)
+
+    async def test_cuisine_new_allergy(self):
+        _,_,_,calls,count=await self.run_turn("Chinese food without soy",[model_text("Checking.")],
+            {"get_profile":{"allergens":[]}})
+        self.assertEqual(count,1)
+
     def test_budget_parser(self):
         self.assertEqual(a.budget_request("a dessert under 150"), (149, {}, {"cuisine":"Desserts"}))
         self.assertEqual(a.budget_request("vegetarian dinner without dairy under ₹350"),

@@ -89,6 +89,34 @@ def budget_request(query):
         filters["exclude_allergens"] = [excluded]
     return cap, filters, ({"cuisine": "Desserts"} if category.startswith("dessert") else {})
 
+def serving_search(query):
+    match = re.fullmatch(
+        r"((?:(?:chicken|veg|vegetable|paneer|egg|mutton|mushroom|masala) )?"
+        r"(?:biryani|fried rice|dosa|noodles|sandwich|pizza|burger|thali|pulao)) "
+        r"for (two|three|four|five|six|[2-6])(?: people)?(?: please)?", query)
+    if match:
+        count = match[2]
+        return ({"query": match[1]}, int(count) if count.isdigit() else
+                ["two","three","four","five","six"].index(count)+2)
+    match = re.fullmatch(
+        r"(chinese|north indian|south indian|street food|seafood|desserts)(?: food| cuisine)? "
+        r"(?:i am allergic to|without|i'm allergic to) (soy|soya|egg|eggs|dairy|milk|gluten|peanuts|tree nuts|shellfish)", query)
+    if match:
+        return {"cuisine":match[1].title(), "exclude_allergens":[d.allergen(match[2])]}, 1
+
+def serving_reply(options, count):
+    lines = [f"Prices for {count} servings:"]
+    for option in options:
+        dish = option["dish"]
+        allergens = ", ".join(dish["allergens"]) if dish.get("allergens") else (
+            "none listed" if dish.get("allergens") == [] else "unknown")
+        lines.append(f"- {dish['name']} ({dish['id']}) from {option['name']}: "
+                     f"{count} × ₹{dish['price']} = ₹{count*dish['price']}. "
+                     f"ETA {dish['eta_minutes']} min. Allergens: {allergens}.")
+    lines.append("Catalogue information does not cover cross-contact. Which option would you like? "
+                 "Nothing has been added or ordered.")
+    return "\n".join(lines)
+
 def normalize_search_args(args):
     if not isinstance(args.get("query"),str):
         return args
@@ -227,7 +255,44 @@ async def chat(uid,token,message):
                         r"(?:[a-z]+ ){0,3}(?:rice|curry|noodles|sandwich|shake|soup|salad|toast|biryani|roll|chikki)(?: please)?",
                         query)
                     budget = budget_request(d.norm(message.rstrip("?.! "))) if first else None
-                    if budget:
+                    request = serving_search(query) if first else None
+                    if request:
+                        filters, count = request
+                        profile = await call("get_profile")
+                        valid = isinstance(profile, dict) and isinstance(profile.get("allergens"), list) and "error" not in profile
+                        yield event("tool", name="get_profile", ok=valid)
+                        direct = True
+                        if not valid:
+                            reply = "I couldn't check your profile. Please try again."
+                        elif not d.allergen_set(filters.get("exclude_allergens", [])) <= d.allergen_set(profile["allergens"]):
+                            # New restrictions still go through the normal order restriction flow.
+                            direct = False
+                        else:
+                            cart = await call("view_cart")
+                            valid = (isinstance(cart, dict) and type(cart.get("budget")) is int
+                                     and type(cart.get("total")) is int and cart["total"] >= 0 and "error" not in cart)
+                            yield event("tool", name="view_cart", ok=valid)
+                            if not valid:
+                                reply = "I couldn't verify your remaining budget. Please check the cart."
+                            elif cart["budget"] - cart["total"] < count:
+                                reply = "There isn't enough budget left for this request. Would you like to review your cart?"
+                            else:
+                                ceiling = (cart["budget"] - cart["total"]) // count
+                                hits = await call("search_restaurants", dict(filters, max_price=ceiling))
+                                yield event("tool", name="search_restaurants", ok=isinstance(hits, list))
+                                if not isinstance(hits, list):
+                                    reply = "Catalogue search failed. Please try again."
+                                else:
+                                    choices = recommendation_cards(hits)
+                                    if not choices:
+                                        reply = SAFE_NO_MATCH
+                                    elif count > 1:
+                                        # The existing UI card adds a single serving.
+                                        reply = serving_reply(choices, count)
+                                    else:
+                                        cards = choices
+                                        reply = grounded_options(cards)
+                    elif budget:
                         direct = True
                         cart = await call("view_cart")
                         valid = (isinstance(cart, dict) and isinstance(cart.get("items"), list)
