@@ -320,6 +320,42 @@ async def chat(uid,token,message):
                             yield event("order",order=result)
                 elif plain(message) in {"no","cancel","stop","no thanks"} and pending:
                     pending=None; reply="Order not placed. Your cart is still available."
+                elif (edit := re.fullmatch(
+                        r"(?:please )?(?:make it|set it to|change it to) "
+                        r"([1-9]|[1-4][0-9]|50|one|two|three|four|five|six|seven|eight|nine|ten) "
+                        r"(?:servings?|portions?) of ([^!?.,]+?)(?: please)?[.!]?",
+                        " ".join(message.casefold().split()))):
+                    pending = None
+                    state["pending"] = None
+                    d.state_set(uid,state)
+                    words = "one two three four five six seven eight nine ten".split()
+                    qty = int(edit[1]) if edit[1].isdigit() else words.index(edit[1])+1
+                    cart = await call("view_cart")
+                    valid = (isinstance(cart,dict) and "error" not in cart and isinstance(cart.get("items"),list)
+                             and type(cart.get("total")) is int and type(cart.get("budget")) is int)
+                    yield event("tool",name="view_cart",ok=valid)
+                    if not valid:
+                        reply = "I couldn't verify the cart. No change was requested from checkout."
+                    else:
+                        matches = [line for line in cart["items"] if d.norm(line["dish"]["name"]) == d.norm(edit[2])]
+                        if len(matches) != 1:
+                            reply = "I couldn't identify a single matching cart item. Please check the exact dish name or use the cart controls."
+                        else:
+                            line = matches[0]
+                            dish = line["dish"]
+                            total = cart["total"] + (qty - line["quantity"]) * dish["price"]
+                            if qty == line["quantity"]:
+                                reply = "That quantity is already in your cart. " + cart_summary(cart)
+                            elif total > cart["budget"]:
+                                reply = (f"{qty} × {dish['name']} would bring your cart to ₹{total}, "
+                                         f"₹{total-cart['budget']} over your ₹{cart['budget']} limit. "
+                                         "I left the cart unchanged. " + cart_summary(cart))
+                            else:
+                                updated = await call("update_cart", {"dish_id":dish["id"],"quantity":qty})
+                                ok = isinstance(updated,dict) and "error" not in updated and "items" in updated
+                                yield event("tool",name="update_cart",ok=ok)
+                                reply = (cart_summary(updated) + " No order was placed. Ask for a fresh preview when ready."
+                                         if ok else "I couldn't verify that update. Please check your cart before retrying.")
                 elif plain(message) in REVIEW:
                     pending=None
                     state["pending"]=None
@@ -576,14 +612,17 @@ async def chat(uid,token,message):
                                             failed=isinstance(result,dict) and "error" in result
                                             yield event("tool",name=name,ok=not failed)
                                             if name=="restrict_order":
+                                                if search_completed:
+                                                    cards = []
+                                                    search_matches = []
                                                 restriction_failed=restriction_failed or failed
                                                 pending=None
                                             if name=="search_restaurants" and not failed and last_cart is None and not write_failed:
                                                 if isinstance(result,list):
                                                     search_completed=True
-                                                    if result:
-                                                        search_matches.extend(recommendation_cards(result))
-                                                        cards=recommendation_cards(result)
+                                                    # A narrower search supersedes previous matches, including on an empty result.
+                                                    cards = recommendation_cards(result)
+                                                    search_matches = cards
                                             if name in CART_WRITES:
                                                 cards=[]
                                                 pending=None
@@ -599,8 +638,15 @@ async def chat(uid,token,message):
                                 if pending and preview_cart is not None:
                                     break
                             else: reply="I reached the tool limit. Nothing has been ordered; please try a narrower request."
+                            if restriction_failed or write_failed or rate_limited:
+                                cards = []
                             if not rate_limited and not pending:
-                                if search_completed and not search_matches and last_cart is None and not write_failed and not restriction_failed:
+                                if restriction_failed and last_cart is None:
+                                    reply = "I couldn't apply all requested restrictions. Please check your preferences before continuing."
+                                elif search_completed and cards and last_cart is None and not write_failed:
+                                    # Render prose from exactly the records backing the Add buttons.
+                                    reply = grounded_options(cards)
+                                elif search_completed and not search_matches and last_cart is None and not write_failed and not restriction_failed:
                                     reply=SAFE_NO_MATCH
                                     cards=[]
                                 elif unsafe_allergy_suggestion(reply) or (english_request(message) and unexpected_script(reply)):

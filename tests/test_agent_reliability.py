@@ -47,6 +47,28 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             events=[json.loads(x) async for x in a.chat("mock-user","test-token",message)]
         reply="".join(x["text"] for x in events if x["type"]=="delta")
         return events,reply,saved,tool_names,post.await_count
+    async def test_search_cards_override_false_allergy_prose(self):
+        hit=dict(id="R1",name="Cafe",city="Delhi",rating=4,cuisine="Indian",eta_minutes=28,
+                 matching_dishes=[dict(DISH,allergens=["gluten","dairy"])])
+        events,reply,state,_,_=await self.run_turn("Find me something filling",[
+            model_call("search_restaurants"),model_text("Try pizza. No dairy. Arrives together in 12 minutes.")],
+            {"search_restaurants":[hit]})
+        card=next(x for x in events if x["type"]=="recommendations")["cards"][0]
+        self.assertIn(card["dish"]["name"],reply)
+        self.assertIn("gluten, dairy",reply)
+        self.assertIn("28 min",reply)
+        self.assertNotIn("pizza",reply)
+        self.assertNotIn("No dairy",reply)
+        self.assertEqual(state["messages"][-1]["content"],reply)
+
+    async def test_restriction_error_hides_cards(self):
+        hit=dict(id="R1",name="Cafe",city="Delhi",rating=4,cuisine="Indian",eta_minutes=28,matching_dishes=[DISH])
+        events,reply,_,_,_=await self.run_turn("Find me something filling",[
+            model_call("search_restaurants"),model_call("restrict_order"),model_text("Safe!")],
+            {"search_restaurants":[hit],"restrict_order":{"error":"offline"}})
+        self.assertFalse(any(x["type"]=="recommendations" for x in events))
+        self.assertNotIn("Safe!",reply)
+
     def test_group_parse_limits(self):
         self.assertEqual(a.group_or_restaurant("order 12 paneer biryanis for the team"),(12,"paneer biryani"))
         self.assertEqual(a.group_or_restaurant("3 sandwiches"),(3,"sandwich"))
@@ -238,6 +260,40 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
     async def test_allowed_ingredient_keeps_model(self):
         _, _, _, calls, count = await self.run_turn("egg curry",[model_text("Checking.")],{"get_profile":{"allergens":[]}})
         self.assertEqual((calls,count),(["get_profile"],1))
+
+    async def test_named_quantity_over_budget(self):
+        cart=copy.deepcopy(CART)
+        cart["items"][0]["dish"]["name"]="Jeera Rice"
+        cart["budget"]=450
+        events,reply,state,calls,count=await self.run_turn("Make it two servings of Jeera Rice.",[],
+            {"view_cart":cart},{"pending":{"id":"old"},"messages":[]})
+        for value in ("₹544","₹94","₹450","₹272"):
+            self.assertIn(value,reply)
+        self.assertEqual((calls,count),(["view_cart"],0))
+        self.assertIsNone(state["pending"])
+        self.assertFalse(any(e["type"] in {"order","preview"} for e in events))
+
+    async def test_named_quantity_absolute(self):
+        cart=copy.deepcopy(CART)
+        cart["items"][0]["quantity"]=2
+        cart["items"][0]["subtotal"]=544
+        cart.update(total=544,budget=600)
+        _,reply,_,calls,count=await self.run_turn("Set it to 1 portion of Mysore Masala Dosa (Regular)",[],
+            {"view_cart":cart,"update_cart":dict(CART,budget=600)})
+        self.assertEqual((calls,count),(["view_cart","update_cart"],0))
+        self.assertIn("₹272",reply)
+
+    async def test_named_quantity_ambiguous(self):
+        for items in ([], CART["items"]*2):
+            _,_,_,calls,_=await self.run_turn("Make it two servings of Mysore Masala Dosa (Regular)",[],
+                {"view_cart":dict(CART,items=items)})
+            self.assertEqual(calls,["view_cart"])
+
+    async def test_named_quantity_write_error(self):
+        _,reply,_,calls,count=await self.run_turn("Make it two servings of Mysore Masala Dosa (Regular)",[],
+            {"view_cart":dict(CART,budget=600),"update_cart":{"error":"failed"}})
+        self.assertEqual((calls,count),(["view_cart","update_cart"],0))
+        self.assertIn("check your cart",reply)
 
     async def test_empty_cart_quantity_question(self):
         _, reply, _, calls, count = await self.run_turn("make it two",[],{"view_cart":{"items":[]}})
