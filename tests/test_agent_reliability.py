@@ -47,6 +47,44 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             events=[json.loads(x) async for x in a.chat("mock-user","test-token",message)]
         reply="".join(x["text"] for x in events if x["type"]=="delta")
         return events,reply,saved,tool_names,post.await_count
+    def test_budget_parser(self):
+        self.assertEqual(a.budget_request("a dessert under 150"), (149, {}, {"cuisine":"Desserts"}))
+        self.assertEqual(a.budget_request("vegetarian dinner without dairy under ₹350"),
+                         (349, {"diet":"veg","exclude_allergens":["dairy"]}, {}))
+        self.assertEqual(a.budget_request("jain meals within 250")[0],250)
+        self.assertIsNone(a.budget_request("a dinner under 300 for two"))
+
+    async def test_budget_search(self):
+        _,reply,_,calls,count=await self.run_turn("a dessert under 150",[],{
+            "view_cart":{"items":[],"budget":120},"restrict_order":{"max_total":120},"search_restaurants":[]})
+        self.assertEqual(calls,["view_cart","restrict_order","search_restaurants"])
+        self.assertEqual(count,0)
+        self.assertIn("₹120",reply)
+
+    async def test_budget_existing_cart(self):
+        _,reply,_,calls,count=await self.run_turn("dinner under 500",[],{"view_cart":CART})
+        self.assertEqual(calls,["view_cart"])
+        self.assertIn("entire order",reply)
+
+    async def test_budget_failed_limit(self):
+        _,_,_,calls,count=await self.run_turn("dessert under 200",[],{
+            "view_cart":{"items":[],"budget":500},"restrict_order":{"error":"offline"}})
+        self.assertEqual(calls,["view_cart","restrict_order"])
+
+    def test_budget_total_enforced_on_second_serving(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a.d,"DB",tmp+"/budget.db"):
+            a.d.init()
+            uid=a.d.authenticate(a.d.create_user(a.d.Profile(city="Mumbai",diet="veg",allergens=["tree_nut"],budget=500)))
+            cap,filters,category=a.budget_request("a meal under 150")
+            a.d.restrict_order(uid,max_total=cap,**filters)
+            hits=a.d.menu_filter(uid,max_price=cap,**filters,**category)
+            dish=next(x for hit in hits for x in hit.matching_dishes if x.price*2>cap)
+            a.d.modify(uid,dish.id,1)
+            with self.assertRaises(a.d.RuleError):
+                a.d.modify(uid,dish.id,2)
+            self.assertEqual(a.d.view(uid).total,dish.price)
+
     async def test_first_turn_ingredient_conflict(self):
         for request, allergy in [("Egg fried rice please","egg"), ("Order peanut chikki","nuts"), ("almond shake","tree_nut")]:
             _, reply, state, calls, count = await self.run_turn(request, [], {"get_profile":{"allergens":[allergy]}})

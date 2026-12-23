@@ -70,6 +70,25 @@ def compact_tool_result(name,result):
     return result
 
 # Normalize only wholly generic queries. Exact dish and restaurant names remain intact.
+def budget_request(query):
+    match = re.fullmatch(
+        r"(?:a |some )?(?:(veg|vegetarian|jain) )?"
+        r"(desserts?|dinner|lunch|meals?|food)"
+        r"(?: without (milk|dairy|gluten|peanuts|soy|egg|tree nuts))?"
+        r" (under|below|within|up to) (?:₹ *)?([1-9][0-9]{0,4})(?: rupees)?", query)
+    if not match:
+        return None
+    diet, category, excluded, bound, amount = match.groups()
+    cap = int(amount) - int(bound in {"under", "below"})
+    if cap < 1:
+        return None
+    filters = {}
+    if diet:
+        filters["diet"] = "jain" if diet == "jain" else "veg"
+    if excluded:
+        filters["exclude_allergens"] = [excluded]
+    return cap, filters, ({"cuisine": "Desserts"} if category.startswith("dessert") else {})
+
 def normalize_search_args(args):
     if not isinstance(args.get("query"),str):
         return args
@@ -207,7 +226,36 @@ async def chat(uid,token,message):
                         r"(?:(?:please |add |order |some |a |an ))*(egg|eggs|milk|peanut|soy|soya|almond|cashew) "
                         r"(?:[a-z]+ ){0,3}(?:rice|curry|noodles|sandwich|shake|soup|salad|toast|biryani|roll|chikki)(?: please)?",
                         query)
-                    if first and ingredient and not re.search(r"(?<![a-z])(?:free|without|no|avoid|not|allergic|alternative|substitute)(?![a-z])", query):
+                    budget = budget_request(d.norm(message.rstrip("?.! "))) if first else None
+                    if budget:
+                        direct = True
+                        cart = await call("view_cart")
+                        valid = (isinstance(cart, dict) and isinstance(cart.get("items"), list)
+                                 and type(cart.get("budget")) is int and cart["budget"] > 0 and "error" not in cart)
+                        yield event("tool", name="view_cart", ok=valid)
+                        if not valid:
+                            reply = "I couldn't check the cart budget. Please try again."
+                        elif cart["items"]:
+                            reply = "Your cart already has items. Is that budget for the entire order or just the new dish?"
+                        else:
+                            cap, filters, category = budget
+                            cap = min(cap, cart["budget"])
+                            limit = await call("restrict_order", dict(filters, max_total=cap))
+                            ok = (isinstance(limit, dict) and "error" not in limit
+                                  and type(limit.get("max_total")) is int and 0 < limit["max_total"] <= cap)
+                            yield event("tool", name="restrict_order", ok=ok)
+                            if not ok:
+                                reply = "I couldn't verify the order restrictions. Please check your cart before continuing."
+                            else:
+                                cap = limit["max_total"]
+                                hits = await call("search_restaurants", dict(filters, max_price=cap, **category))
+                                yield event("tool", name="search_restaurants", ok=isinstance(hits, list))
+                                cards = recommendation_cards(hits)
+                                options = grounded_options(cards) if cards else SAFE_NO_MATCH
+                                if not isinstance(hits, list):
+                                    options = "Catalogue search failed. Please try again."
+                                reply = f"Order limit set to ₹{cap} for this cart. " + options
+                    elif first and ingredient and not re.search(r"(?<![a-z])(?:free|without|no|avoid|not|allergic|alternative|substitute)(?![a-z])", query):
                         profile = await call("get_profile")
                         valid = isinstance(profile, dict) and isinstance(profile.get("allergens"), list) and "error" not in profile
                         yield event("tool", name="get_profile", ok=valid)
