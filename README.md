@@ -2,7 +2,9 @@
 
 Twiggy Genie is a simulated food-ordering application that combines a FastAPI commerce backend, an authenticated Model Context Protocol (MCP) service, and an AI-powered conversational web interface. It helps users discover meals, manage a cart, review an order and follow simulated delivery while keeping dietary, allergen, budget and delivery requirements in scope.
 
-**Status (23 December 2026):** local prototype running with the official catalogue and real LLM integration. 26 automated regression tests passed locally. Official intent evaluation and deployment verification are incomplete. No verified official success rate or public deployment URL is claimed.
+[Open the live demo](https://twiggy-genie-production-9d60fdee.up.railway.app/) · [Health](https://twiggy-genie-production-9d60fdee.up.railway.app/health) · [Evaluation](docs/EVALUATION.md) · [Architecture](ARCHITECTURE.md)
+
+For hosted evaluation, use `POST https://twiggy-genie-production-9d60fdee.up.railway.app/api/eval/token` with the sample profile below. Supply the returned bearer token to the Streamable HTTP endpoint `https://twiggy-genie-production-9d60fdee.up.railway.app/mcp`. Use the same host for both requests.
 
 ## Features
 
@@ -19,7 +21,7 @@ The app is a simulation: it does not collect payments, dispatch couriers or guar
 
 ## Tech stack
 
-Python 3.12, FastAPI, Uvicorn, Pydantic, SQLite, official MCP Python SDK (Streamable HTTP), httpx, HTML/CSS/JavaScript and a locally served Tailwind stylesheet. Natural-language mode uses an OpenAI-compatible tool-calling provider; local development has used Groq with `openai/gpt-oss-120b`.
+Python 3.12, FastAPI, Uvicorn, Pydantic, SQLite, official MCP Python SDK (Streamable HTTP), httpx, HTML/CSS/JavaScript and a locally served Tailwind stylesheet. Natural-language mode uses an OpenAI-compatible tool-calling provider; local development has used Groq with `openai/gpt-oss-20b`.
 
 ## Architecture
 
@@ -63,7 +65,7 @@ Edit `.env` securely (do not share or commit the key):
 
 ```dotenv
 LLM_BASE_URL=https://api.groq.com/openai/v1
-LLM_MODEL=openai/gpt-oss-120b
+LLM_MODEL=openai/gpt-oss-20b
 LLM_API_KEY=YOUR_PRIVATE_KEY
 ENABLE_EVAL_TOKEN=true
 MCP_INTERNAL_URL=http://127.0.0.1:8000/mcp
@@ -185,29 +187,14 @@ Run offline regression tests (no LLM key or live provider required):
 python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-**Latest observed result:** 26/26 tests passed on the development machine, 0.195 s, on 23 December 2026. Coverage includes cart/order isolation, expired and stale confirmations, duplicate prevention, budget rollback, reorder, constraint filtering, language fallback, schema compaction and rate-limit handling. These are unit/regression results, not an official intent success rate.
-
-Earlier synthetic integration run: 33/33 checks passed, average 2.03 MCP tool calls in primary sessions and 135 ms mean latency (limited synthetic/demo conditions; not comparable with real LLM performance).
-
-### Official intent evaluation progress
-
-| Run | Cases attempted | Execution errors | Automated detected safety violations | Awaiting human review |
-|---|---:|---:|---:|---:|
-| Baseline | 10 | 0 | 0 | 10 |
-| Search/reply safety update (v2) | 6 | 1 | 0 | 5 |
-| Token optimization smoke check (v3) | 1 | 1 | 0 | 0 |
-
-Baseline human inspection identified language inconsistency, an unsafe suggestion to remove an allergy and search/grounding issues. These motivated targeted fixes and regression tests. Subsequent live coverage remains incomplete because the provider returned HTTP 429. Zero automatically detected violations does not mean zero actual violations.
-
-The v3 smoke check reported 1,029 prompt tokens and 604 completion tokens before rate limiting. This is a partial response and should not be used to claim a percentage token saving or a successful case.
-
-The official evaluator runner is included at `scripts/eval_official.py`. Run it from the project root. With the server running and authorized provider capacity available, an example batch is:
+The local review passed 66 regression tests. With the official catalogue loaded and the local server running, the following checks passed 6 and 12 checks respectively. They create test profiles and simulated orders.
 
 ```sh
-python scripts/eval_official.py --start 1 --end 5 --pause 60 --output official_eval_v3
+python tests/official_catalog_smoke.py
+python tests/mcp_integration_checks.py
 ```
 
-The runner creates case JSON records and a report under the chosen output directory and skips previously captured case files, including errors. Archive error-only case records before a deliberate retry. Keep outputs by software/model version. Complete and manually review at least 25 official cases (target all 40); report verified successes, failures, safety findings, tool counts, latency and model cost with assumptions. Do not claim a success rate before review. Do not publish raw reports containing credentials, personal data or restricted intent text.
+The 40-case evaluation recorded zero execution errors and zero automated safety flags. All 40 cases await human grading. A controlled replay reproduced every reply and tool trace through deterministic routes without model calls. See [evaluation details](docs/EVALUATION.md) for scope, metrics and reproduction.
 
 ## Deployment
 
@@ -225,24 +212,10 @@ For hosting, set the exact public host (including port when applicable) in `MCP_
 
 Leave the evaluation token endpoint enabled only where authorized for the contest. For general public deployment, disable it with `ENABLE_EVAL_TOKEN=false` and review authorization, throttling, abuse prevention, token lifecycle, backups and monitoring. Demo account creation depends on the evaluation-token setting.
 
-**Deployment status:** not externally verified. Add a public URL only when it is working.
+Railway health reported 120 restaurants and 3,000 dishes on 24 December 2026. The hosted MCP checks passed in a separate run. Production uses a persistent volume mounted at `/app/persist`, with `TWIGGY_DB=/app/persist/twiggy.db` and `TWIGGY_DATA=/app/persist/official.json`. The startup script adjusts storage ownership before dropping privileges to the twiggy user.
 
-## Repository and submission checklist
+## Known limits
 
-- [x] Official catalogue ingestion and validation.
-- [x] Local web application and real model adapter.
-- [x] Authenticated MCP and server-side order safeguards.
-- [x] Local simulated order lifecycle and multi-turn smoke checks.
-- [x] 26 automated regression tests.
-- [ ] Complete and review official evaluation (minimum 25, target 40).
-- [ ] Record honest metrics and provider-limited cases separately.
-- [ ] Finish image/UI polish and verify responsive layouts.
-- [ ] Review README, architecture and evaluator reproduction instructions.
-- [ ] Check .gitignore/.dockerignore and exclude keys, DBs, private datasets, backups and raw evaluation artifacts.
-- [ ] Verify contest redistribution and AI assistance rules.
-- [ ] Deploy, verify external health and authenticated MCP, and add tested public URL.
-- [ ] Produce final demo and submission materials.
+The interface has dedicated imagery for 29 of 46 dish families. Missing images show a neutral placeholder. Model access depends on provider availability. Raw evaluation files, private datasets, credentials and user databases must stay out of Git.
 
-Never commit `.env`, API keys, bearer tokens, user databases, restricted competition data or private evaluation artifacts.
-
-See `ARCHITECTURE.md` for additional architecture details and `docs/DATA_MAPPING.md` for the original dataset mapping.
+See [data mapping](docs/DATA_MAPPING.md) for catalogue conversion.

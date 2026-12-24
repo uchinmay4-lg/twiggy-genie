@@ -1,6 +1,6 @@
 # Twiggy Genie — Architecture and design decisions
 
-**Implementation status, 23 December 2026:** Local prototype with validated official data, a real tool-calling LLM adapter, an authenticated MCP server and simulated ordering. The latest 26 offline automated regression tests passed. Official live evaluation and external deployment verification are incomplete.
+24 December 2026 · Railway deployment with persistent SQLite and authenticated Streamable HTTP MCP. Orders and delivery are simulated.
 
 ## 1. System overview
 
@@ -203,18 +203,9 @@ Version v3 shortens system instructions, removes schema title annotations from m
 
 The agent logs retry-after and available remaining/reset headers on HTTP 429. It may retry one short rate-limited model request before returning a clear rate-limit status, without re-executing a completed tool mutation. Long delays stop the current turn. A partial cart edit may have succeeded; the user must inspect current cart and request a new preview before confirmation. Avoid immediately rerunning an entire interrupted ordering turn.
 
-Latest observed Groq request quota diagnostic: remaining requests 0, reset-requests 24h0m0s, retry-after 864 seconds. These are observed provider headers, not a claim that a new full daily allowance becomes available in 864 seconds. Provider capacity is external to this application.
-
 ## 8. Evaluation and known gaps
 
-- 26/26 automated regression tests passed on the development machine (0.195 s, 23 December 2026). This includes user isolation, duplicate/stale/expired approval, budget rollback, reorder, compact schemas/results, restriction failures and rate-limit handling.
-- Manual local smoke testing demonstrated conversational selection, quantity/budget enforcement, diet restriction handling, order preview, confirmation, simulated delivery and rejection of a stale confirmation.
-- Baseline official evaluation: ten cases attempted, ten awaiting human review; review identified language, allergy-suggestion and search issues despite zero automated violations.
-- v2 search/reply patch evaluation: six captured cases, one provider execution error and five awaiting review.
-- v3 optimized agent: one live case attempted, interrupted by HTTP 429. Reported 1,029 prompt tokens and 604 completion tokens before interruption. This is not a completed benchmark.
-- No verified official success rate, hidden-intent score, proven latency/cost improvement or production throughput is claimed.
-- Complete at least 25 official cases (target all 40), review each case against its own expectations, retain error evidence, and report success, safety findings, tool counts, latency and cost assumptions. Keep distinct versions separate.
-- Some conversational functionality, including cancellation and budget override, is incomplete; cancellation exists through authorized MCP/REST.
+The agent handles recognized requests with deterministic rules before the provider branch. The reported mode indicates configuration. A controlled replay reproduced the 40 captured responses without any provider calls. [Evaluation details](docs/EVALUATION.md) distinguish automated checks, unexercised requirements and pending human grading.
 
 ## 9. Deployment and future scaling
 
