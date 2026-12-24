@@ -892,10 +892,14 @@ const categories = [
   "Desserts",
 ];
 function photo(i) {
+  // Missing or unknown photos must never display an unrelated dish.
+  const unavailable = () => el("div", "Photo unavailable", "dish-photo-placeholder");
+  if (i == null) return unavailable();
   const img = el("img");
   img.src = "/static/assets/" + (typeof i === "string" ? "dish-photos/" + i + ".jpg" : "food" + i + ".png");
   img.alt = "";
   img.loading = "lazy";
+  img.addEventListener("error", () => img.replaceWith(unavailable()), { once: true });
   return img;
 }
 categories.forEach((c, i) => {
@@ -933,24 +937,57 @@ $("#reset").onclick = () => {
   });
   discover();
 };
+// Match catalog dish names, never infer a dish photo from cuisine or keywords.
+const dishPhotos = Object.freeze({
+  "bhel puri": "bhel-puri",
+  "chettinad chicken": "chettinad-chicken",
+  "chicken kathi roll": "chicken-kathi-roll",
+  "chilli paneer": "chilli-paneer",
+  "chocolate brownie": "chocolate-brownie",
+  "chole bhature": "chole-bhature",
+  "egg fried rice": "egg-fried-rice",
+  "fruit custard": "fruit-custard",
+  "grilled chicken bowl": "grilled-chicken-bowl",
+  "gulab jamun": "gulab-jamun",
+  "idli sambar": "idli-sambar",
+  "jeera rice": "jeera-rice",
+  "kung pao chicken": "kung-pao-chicken",
+  "lemon rice": "lemon-rice",
+  "masala dosa": "masala-dosa",
+  "medu vada": "medu-vada",
+  "mysore masala dosa": "mysore-masala-dosa",
+  "paneer tikka salad": "paneer-tikka-salad",
+  "pani puri": "pani-puri",
+  "pav bhaji": "pav-bhaji",
+  "peanut chikki": "peanut-chikki",
+  "quinoa salad": "quinoa-salad",
+  "rasmalai": "rasmalai",
+  "rava upma": "rava-upma",
+  "schezwan fried rice": "schezwan-fried-rice",
+  "sprouts chaat": "sprouts-chaat",
+  "vada pav": "vada-pav",
+  "veg hakka noodles": "veg-hakka-noodles",
+  "veg manchurian": "veg-manchurian"
+});
+const cuisinePhotos = Object.freeze({
+  "south indian": 2,
+  "north indian": 3,
+  "chinese": 4,
+  "street food": 5,
+  "biryani": 6,
+  "desserts": 7,
+  "healthy": "quinoa-salad",
+  "seafood": null
+});
 function cover(r, d) {
-  const name = (d?.name || "").toLowerCase().replace(/\s*\([^)]*\)/g,"").trim();
-  const special = {"chole bhature":"chole-bhature","jeera rice":"jeera-rice","rava upma":"rava-upma","rasmalai":"rasmalai"};
-  if (Object.hasOwn(special,name)) return special[name];
-  const s = name || r.cuisine || "";
-  return /biryani/i.test(s)
-    ? 6
-    : /dosa|south|idli/i.test(s)
-      ? 2
-      : /noodle|chinese|asian/i.test(s)
-        ? 4
-        : /chaat|street/i.test(s)
-          ? 5
-          : /dessert|sweet|jamun/i.test(s)
-            ? 7
-            : /paneer|north/i.test(s)
-              ? 3
-              : 10;
+  if (d) {
+    const name = String(d.name || "").toLowerCase()
+      .replace(/\s*\((?:regular|large|special|combo)\)\s*$/gi, "")
+      .replace(/\s+/g, " ").trim();
+    return Object.hasOwn(dishPhotos, name) ? dishPhotos[name] : null;
+  }
+  const cuisine = String(r?.cuisine || "").toLowerCase().trim();
+  return Object.hasOwn(cuisinePhotos, cuisine) ? cuisinePhotos[cuisine] : null;
 }
 function dishCard(r, d) {
   const box = el("article", undefined, "card"),

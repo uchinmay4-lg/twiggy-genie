@@ -768,3 +768,27 @@ button:focus-visible,a:focus-visible {outline:2px solid #ffbf69;outline-offset:3
   }
 }
 @media(prefers-reduced-motion:reduce){html.scroll-smooth{scroll-behavior:auto}.waiting .spinner{animation:none}}
+
+/* A neutral fallback for unknown or missing catalogue photos. */
+.dish-photo-placeholder {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1.65;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--muted, #a5a2a0);
+  font-size: 12px;
+  text-align: center;
+}
+.category .dish-photo-placeholder { aspect-ratio: 1.15; }
+.line .dish-photo-placeholder {
+  flex: 0 0 66px;
+  width: 66px;
+  height: 70px;
+  margin: 0;
+  border-radius: 10px;
+  font-size: 10px;
+}
