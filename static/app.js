@@ -252,7 +252,11 @@ function renderCart(c) {
   box.replaceChildren();
   const count = c.items.reduce((n, l) => n + l.quantity, 0);
   $("#item-count").textContent = count + " item" + (count === 1 ? "" : "s");
-  $("#mobile-count").textContent = count;
+  const badge = $("#mobile-count");
+  const before = Number(badge.textContent);
+  badge.textContent = count;
+  if (count > before && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    badge.animate?.([{scale:"1"},{scale:"1.32",offset:0.4},{scale:"1"}],320);
   if (!c.items.length)
     box.append(
       empty(
@@ -646,6 +650,10 @@ function handle(v, t) {
     orderId = v.order.id;
     openDrawer(true);
     renderOrder(v.order);
+    const receipt = el("div", "✓  Order confirmed", "tg-confirmed");
+    receipt.setAttribute("role","status");
+    $("#drawer .tracking")?.prepend(receipt);
+    setTimeout(() => receipt.remove(), 2400);
     track();
   } else if (v.type === "error") {
     t.text += v.message;
@@ -885,7 +893,7 @@ const categories = [
 ];
 function photo(i) {
   const img = el("img");
-  img.src = "/static/assets/food" + i + ".png";
+  img.src = "/static/assets/" + (typeof i === "string" ? "dish-photos/" + i + ".jpg" : "food" + i + ".png");
   img.alt = "";
   img.loading = "lazy";
   return img;
@@ -926,7 +934,10 @@ $("#reset").onclick = () => {
   discover();
 };
 function cover(r, d) {
-  const s = [d?.name, r.cuisine].join(" ");
+  const name = (d?.name || "").toLowerCase().replace(/\s*\([^)]*\)/g,"").trim();
+  const special = {"chole bhature":"chole-bhature","jeera rice":"jeera-rice","rava upma":"rava-upma","rasmalai":"rasmalai"};
+  if (Object.hasOwn(special,name)) return special[name];
+  const s = name || r.cuisine || "";
   return /biryani/i.test(s)
     ? 6
     : /dosa|south|idli/i.test(s)
@@ -1123,6 +1134,7 @@ async function journal() {
         .join(", ");
       const row = el("article", undefined, "record");
       const status = steps.find((s) => s[0] === o.status)?.[1] || "Cancelled";
+      row.dataset.state = o.status;
       row.append(
         el(
           "small",
