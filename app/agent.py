@@ -5,6 +5,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from . import domain as d
+from . import conversation as flow
 
 LOCKS=defaultdict(asyncio.Lock)
 MCP_URL=os.getenv("MCP_INTERNAL_URL","http://127.0.0.1:8000/mcp")
@@ -113,6 +114,14 @@ def group_reply(hits, count, target, remaining):
         choices = recommendation_cards(matches)
         return ("These are catalogue matches. I can't verify a restaurant endorsement. "
                 + grounded_options(choices)) if choices else SAFE_NO_MATCH
+    options = group_options(hits, count, target, remaining)
+    if not options:
+        return (f"With ₹{remaining} left, {count} servings must cost at most ₹{remaining//count} each. "
+                "I couldn't find a match within that limit. Would you like fewer servings or another dish? "
+                "Nothing was added or ordered.")
+    return serving_reply(options,count)
+
+def group_options(hits, count, target, remaining):
     options = []
     for hit in hits:
         dishes = hit["matching_dishes"]
@@ -124,11 +133,7 @@ def group_reply(hits, count, target, remaining):
             if (name == target or name.endswith(" " + target)) and 0 < dish["price"] * count <= remaining:
                 options.append(dict(hit, matching_dishes=[dish], eta_minutes=travel+dish["prep_minutes"]))
                 break
-    if not options:
-        return (f"With ₹{remaining} left, {count} servings must cost at most ₹{remaining//count} each. "
-                "I couldn't find a match within that limit. Would you like fewer servings or another dish? "
-                "Nothing was added or ordered.")
-    return serving_reply(recommendation_cards(options),count)
+    return [dict(card,quantity=count) for card in recommendation_cards(options)]
 
 def serving_search(query):
     match = re.fullmatch(
@@ -209,6 +214,21 @@ def lighter_options(hits):
                 break
     return recommendation_cards(ranked)
 
+def main_meal_options(hits):
+    # Name-based meal suitability, without fabricating ingredients or nutrition.
+    mains=re.compile(r"\b(?:biryani|thali|khichdi|dosa|noodles|paratha|rice|curry|masala|makhani|chole|bhaji|bowl|manchurian|chicken|rogan|paneer)\b")
+    ranked=[]
+    for hit in hits:
+        dishes=hit["matching_dishes"]
+        if not dishes:
+            continue
+        travel=hit["eta_minutes"]-min(x["prep_minutes"] for x in dishes)
+        for dish in dishes:
+            if mains.search(d.norm(dish["name"])):
+                ranked.append(dict(hit,matching_dishes=[dish],eta_minutes=travel+dish["prep_minutes"]))
+                break
+    return recommendation_cards(ranked) or recommendation_cards(hits)
+
 def normalize_search_args(args):
     if not isinstance(args.get("query"),str):
         return args
@@ -280,11 +300,17 @@ def pending_review(result):
 async def chat(uid,token,message):
     async with LOCKS[uid]:
         state=d.state_get(uid)
+        original_message=message
+        message,hinglish=flow.translate_common_hinglish(message)
         pending=state.get("pending")
+        cancel_pending=state.pop("cancel_pending",None)
+        reference=flow.add_reference(message)
+        order_action=flow.order_request(message)
         cards=[]
         preview_cart=None
         rate_limited=False
         traces=0
+        provider_requests=0
         started=time.perf_counter()
         usage={"prompt_tokens":0,"completion_tokens":0}
         async with streamablehttp_client(MCP_URL,headers={"Authorization":"Bearer "+token}) as (read,write,_):
@@ -298,7 +324,93 @@ async def chat(uid,token,message):
                     if result.isError: return {"error":data}
                     return data
                 reply=""
-                if plain(message) in YES and (not pending or pending.get("expires_at",0)<=time.time()):
+                if order_action:
+                    # An order lookup/cancellation supersedes any checkout preview. The
+                    # model never receives a cancellation approval or gets to call cancel.
+                    pending=None
+                    state["pending"]=None
+                    d.state_set(uid,state)
+                    action,target=order_action
+                    if action=="confirm_cancel":
+                        if not flow.cancellation_valid(cancel_pending):
+                            reply="No active cancellation review. Ask to cancel the order again."
+                        else:
+                            result=await call("cancel_order",{"order_id":cancel_pending["order_id"]})
+                            ok=isinstance(result,dict) and result.get("status")=="CANCELLED"
+                            yield event("tool",name="cancel_order",ok=ok)
+                            if ok:
+                                reply="Cancellation successful. "+flow.order_line(result)
+                                yield event("tracking",order=result)
+                            else:
+                                reply="Cancellation was not completed. The order may already be preparing. Check your order history."
+                    else:
+                        orders=await call("order_history")
+                        yield event("tool",name="order_history",ok=isinstance(orders,list))
+                        if not isinstance(orders,list):
+                            reply="I could not read your order history. Try again."
+                        elif action=="history":
+                            reply="Your recent simulated orders:\n"+"\n".join("- "+flow.order_line(o) for o in orders) if orders else "You have no orders yet."
+                        else:
+                            choice,error=flow.selected_order(orders,target,action=="cancel")
+                            if error:
+                                reply=error
+                            else:
+                                result=await call("track_order",{"order_id":choice["id"]})
+                                ok=isinstance(result,dict) and "status" in result
+                                yield event("tool",name="track_order",ok=ok)
+                                if not ok:
+                                    reply="I could not verify this order. Please check history."
+                                elif action=="track":
+                                    reply=flow.order_line(result)
+                                    yield event("tracking",order=result)
+                                elif result["status"] not in {"PLACED","ACCEPTED"}:
+                                    reply="This order cannot be cancelled at its current status. "+flow.order_line(result)
+                                else:
+                                    state["cancel_pending"]={"order_id":result["id"],"expires_at":time.time()+60}
+                                    reply=flow.order_line(result)+". Do you want to cancel this simulated order? Confirm cancellation below or type 'confirm cancellation'."
+                                    yield event("cancel_review",order=result)
+                elif cancel_pending and plain(message) in {"no","not now","stop","keep order","skip cancellation"}:
+                    pending=None
+                    reply="Cancellation review dismissed. Your order has not been cancelled."
+                elif cancel_pending and plain(message) in YES:
+                    pending=None
+                    reply="To cancel an order, request cancellation again and choose Confirm cancellation. No order was placed or cancelled."
+                elif plain(message) in {"show my cart","show cart","view cart","my cart"}:
+                    pending=None
+                    result=await call("view_cart")
+                    ok=isinstance(result,dict) and "items" in result
+                    yield event("tool",name="view_cart",ok=ok)
+                    reply=cart_summary(result) if ok else "I couldn't read the cart. Please try again."
+                elif plain(message) in {"clear cart","clear my cart","empty cart","empty my cart","remove all items from my cart"}:
+                    pending=None
+                    state["pending"]=None
+                    d.state_set(uid,state)
+                    result=await call("clear_cart")
+                    ok=isinstance(result,dict) and result.get("items")==[]
+                    yield event("tool",name="clear_cart",ok=ok)
+                    reply="Cart cleared. No order was placed or cancelled." if ok else "I couldn't verify the cart was cleared. Check the cart."
+                elif reference:
+                    pending=None
+                    state["pending"]=None
+                    refs=state.pop("choices",[])
+                    d.state_set(uid,state)
+                    index,quantity=reference
+                    if index>len(refs):
+                        reply="I couldn't find that option in the latest recommendations. Ask for dishes again or use the Add button."
+                    else:
+                        choice=refs[index-1]
+                        qty=quantity if quantity is not None else choice["quantity"]
+                        if not 1<=qty<=50:
+                            reply="Please choose between 1 and 50 servings."
+                        else:
+                            result=await call("add_to_cart",{"dish_id":choice["dish_id"],"quantity":qty})
+                            ok=isinstance(result,dict) and "items" in result
+                            yield event("tool",name="add_to_cart",ok=ok)
+                            if ok:
+                                reply="Added the selected option. "+cart_summary(result)+" Nothing has been ordered. Ask to review when ready."
+                            else:
+                                reply="I couldn't add that option under your current constraints. Check the cart or search again."
+                elif plain(message) in YES and (not pending or pending.get("expires_at",0)<=time.time()):
                     pending=None
                     reply="No active order preview is available. Please review your cart again before confirming. No order was placed."
                 elif plain(message) in YES and pending:
@@ -439,6 +551,12 @@ async def chat(uid,token,message):
                             yield event("tool",name="search_restaurants",ok=isinstance(hits,list))
                             reply = (group_reply(hits,count,target,remaining) if isinstance(hits,list)
                                      else "Catalogue search failed. Please try again.")
+                            if isinstance(hits,list) and count>1:
+                                cards=group_options(hits,count,target,remaining)
+                            elif isinstance(hits,list):
+                                matches=[h for h in hits if d.norm(h["name"])==target]
+                                if len(matches)==1:
+                                    cards=recommendation_cards(matches)
                     elif request:
                         filters, count = request
                         profile = await call("get_profile")
@@ -470,8 +588,8 @@ async def chat(uid,token,message):
                                     if not choices:
                                         reply = SAFE_NO_MATCH
                                     elif count > 1:
-                                        # The existing UI card adds a single serving.
-                                        reply = serving_reply(choices, count)
+                                        cards = [dict(c,quantity=count) for c in choices if c["dish"]["price"]*count<=cart["budget"]-cart["total"]]
+                                        reply = serving_reply(cards, count) if cards else SAFE_NO_MATCH
                                     else:
                                         cards = choices
                                         reply = grounded_options(cards)
@@ -502,7 +620,8 @@ async def chat(uid,token,message):
                                 cap = limit["max_total"]
                                 hits = await call("search_restaurants", dict(filters, max_price=cap, **category))
                                 yield event("tool", name="search_restaurants", ok=isinstance(hits, list))
-                                cards = recommendation_cards(hits)
+                                cards = (main_meal_options(hits) if isinstance(hits,list) and re.search(r"\b(?:dinner|lunch)\b",query)
+                                         else recommendation_cards(hits))
                                 options = grounded_options(cards) if cards else SAFE_NO_MATCH
                                 if not isinstance(hits, list):
                                     options = "Catalogue search failed. Please try again."
@@ -546,6 +665,11 @@ async def chat(uid,token,message):
                     elif API_BASE and API_KEY and MODEL:
                         available=(await session.list_tools()).tools
                         forbidden={"place_order","confirm_large_order","cancel_order","clear_cart"}
+                        group=re.search(r"\b(?:dinner|lunch) for (two|three|four|[2-4])\b",query)
+                        if group and re.search(r"\b(suggest|recommend|find|show)\b",query):
+                            forbidden.update(CART_WRITES | {"preview_order"})
+                        else:
+                            group=None
                         tools=[{"type":"function","function":{"name":t.name,"description":t.description or "","parameters":compact_schema(t.inputSchema)}} for t in available if t.name not in forbidden]
                         # Send only previous natural-language turns, never raw secret confirmation IDs.
                         messages=[{"role":"system","content":SYSTEM}]+state.get("messages",[])[-12:]+[{"role":"user","content":message}]
@@ -557,6 +681,7 @@ async def chat(uid,token,message):
                             search_completed = False
                             search_matches = []
                             for _ in range(10):
+                                provider_requests+=1
                                 res=await client.post(API_BASE+"/chat/completions",headers={"Authorization":"Bearer "+API_KEY},json={"model":MODEL,"messages":messages,"tools":tools,"temperature":0})
                                 if res.status_code == 429:
                                     try:
@@ -570,6 +695,7 @@ async def chat(uid,token,message):
                                     if not retried_rate_limit and 0 <= delay <= 30:
                                         retried_rate_limit = True
                                         await asyncio.sleep(delay + 0.25)
+                                        provider_requests+=1
                                         res=await client.post(API_BASE+"/chat/completions",headers={"Authorization":"Bearer "+API_KEY},json={"model":MODEL,"messages":messages,"tools":tools,"temperature":0})
                                     if res.status_code == 429:
                                         pending = None
@@ -579,7 +705,13 @@ async def chat(uid,token,message):
                                         reply += (cart_summary(last_cart)+" " if last_cart else "Check your cart before retrying. ")
                                         reply += "Please request a fresh preview when you are ready."
                                         break
-                                res.raise_for_status()
+                                if res.status_code >= 400:
+                                    pending=None
+                                    cards=[]
+                                    write_failed=True
+                                    reply="The AI service is temporarily unavailable. No order was placed. "
+                                    reply+=cart_summary(last_cart) if last_cart else "Please check your cart before retrying."
+                                    break
                                 body=res.json(); u=body.get("usage") or {}
                                 for k in usage: usage[k]+=u.get(k,0)
                                 answer=body["choices"][0]["message"]
@@ -622,6 +754,32 @@ async def chat(uid,token,message):
                                                     search_completed=True
                                                     # A narrower search supersedes previous matches, including on an empty result.
                                                     cards = recommendation_cards(result)
+                                                    if group:
+                                                        n=flow.NUMBERS.get(group[1]) or int(group[1])
+                                                        cart=await call("view_cart")
+                                                        ok="budget" in cart and "total" in cart
+                                                        yield event("tool",name="view_cart",ok=ok)
+                                                        if not ok:
+                                                            cards=[]
+                                                            restriction_failed=True
+                                                        else:
+                                                            m=re.search(r"(within|under|below|up to)\s*₹?\s*(\d+)",message,re.I)
+                                                            cap=cart["budget"]
+                                                            if m:
+                                                                cap=min(cap,int(m[2])-(m[1].lower() in ("under","below")))
+                                                            left=cap-cart["total"]
+                                                            hits=[]
+                                                            for h in result:
+                                                                ds=h["matching_dishes"]
+                                                                if not ds: continue
+                                                                travel=h["eta_minutes"]-min(x["prep_minutes"] for x in ds)
+                                                                for x in ds:
+                                                                    if n*x["price"]>left: continue
+                                                                    if not re.search(r"\b(dosa|biryani|thali|paneer|dal|rajma|chole|paratha|khichdi|noodles|pulao|curry|fried rice)\b",x["name"],re.I): continue
+                                                                    hits.append(dict(h,matching_dishes=[x],eta_minutes=travel+x["prep_minutes"]))
+                                                                    break
+                                                            hits.sort(key=lambda h:h["eta_minutes"])
+                                                            cards=[dict(c,quantity=n) for c in recommendation_cards(hits)]
                                                     search_matches = cards
                                             if name in CART_WRITES:
                                                 cards=[]
@@ -646,6 +804,16 @@ async def chat(uid,token,message):
                                 elif search_completed and cards and last_cart is None and not write_failed:
                                     # Render prose from exactly the records backing the Add buttons.
                                     reply = grounded_options(cards)
+                                    if group:
+                                        top=cards[0]["dish"]
+                                        reply=(f"I used a ₹{cap} limit. I’d pick {top['name']} for a quick meal because it has the shortest ETA here ({top['eta_minutes']} min).\n"+serving_reply(cards,n))
+                                    elif re.search(r"\b(?:why|explain|reason)\b",message,re.I):
+                                        cheapest=min(cards,key=lambda c:c["dish"]["price"])["dish"]
+                                        fastest=min(cards,key=lambda c:c["dish"]["eta_minutes"])["dish"]
+                                        reply += (f"\n\nWhy these match: they passed your active catalogue filters. "
+                                                  f"{cheapest['name']} costs the least among these options (₹{cheapest['price']}); "
+                                                  f"{fastest['name']} has the shortest estimated delivery ({fastest['eta_minutes']} min). "
+                                                  "Taste and comfort are subjective.")
                                 elif search_completed and not search_matches and last_cart is None and not write_failed and not restriction_failed:
                                     reply=SAFE_NO_MATCH
                                     cards=[]
@@ -700,6 +868,8 @@ async def chat(uid,token,message):
                                 reply="Search failed."
                         else: reply="Demo mode: type search, add DISH_ID, cart, or preview. Configure an LLM for natural-language ordering."
                 if not reply: reply="Please try again."
+                if hinglish:
+                    reply="Aapki request samajh gayi.\n\n"+reply
                 # Authoritative confirmation preview: the language model cannot suppress it.
                 if cards and not pending:
                     yield event("recommendations", cards=cards)
@@ -710,9 +880,10 @@ async def chat(uid,token,message):
                     else:
                         pending=None
                         reply="The cart changed or the preview expired. Please review your cart again; no order was placed."
-                state["pending"]=pending; state["messages"]=(state.get("messages",[])+[{"role":"user","content":message},{"role":"assistant","content":reply}])[-12:]
+                state["choices"]=flow.choice_state(cards) if cards and not pending else []
+                state["pending"]=pending; state["messages"]=(state.get("messages",[])+[{"role":"user","content":original_message},{"role":"assistant","content":reply}])[-12:]
                 d.state_set(uid,state)
                 # Chunked transport, not provider token streaming. Tool events arrive during execution.
                 for chunk in re.findall(r"\S+\s*|\n",reply):
                     yield event("delta",text=chunk)
-                yield event("metrics",tool_calls=traces,latency_ms=round((time.perf_counter()-started)*1000),usage=usage,rate_limited=rate_limited,mode="llm" if API_BASE and API_KEY and MODEL else "demo")
+                yield event("metrics",tool_calls=traces,latency_ms=round((time.perf_counter()-started)*1000),usage=usage,provider_requests=provider_requests,rate_limited=rate_limited,mode="llm" if API_BASE and API_KEY and MODEL else "demo")

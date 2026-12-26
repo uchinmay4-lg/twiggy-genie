@@ -792,3 +792,45 @@ button:focus-visible,a:focus-visible {outline:2px solid #ffbf69;outline-offset:3
   border-radius: 10px;
   font-size: 10px;
 }
+
+/* Conversational group ordering and optional voice input. */
+.tg-option {display:inline-block;color:var(--muted,#b4b0aa);font-size:11px;letter-spacing:.06em;text-transform:uppercase;margin:0 0 8px}
+.tg-price {display:flex;flex-direction:column;gap:3px}
+.tg-price small {font-size:11px;color:var(--muted,#b4b0aa)}
+.tg-voice {display:flex;align-items:center;gap:4px;flex:none}
+#composer .tg-voice select {background:transparent;color:var(--muted,#ccc);border:1px solid var(--line,#333);border-radius:8px;max-width:48px;padding:5px 2px;font-size:11px}
+#composer .tg-mic {display:grid;place-items:center;width:40px;height:44px;padding:0;border:1px solid var(--line,#333);background:transparent;color:#ffbf69;border-radius:12px}
+#composer .tg-mic[aria-pressed="true"] {background:#ffbf6922;border-color:#ffbf69}
+.tg-voice-status {display:block;color:var(--muted,#b4b0aa);font-size:12px;min-height:0}
+.tg-voice-status:empty {display:none}
+@media(max-width:480px){#composer .tg-voice {gap:2px}#composer .tg-mic {width:36px}#composer .tg-voice select {max-width:36px}#composer input {padding-inline:6px}}
+
+/* Dinner comparison */
+#messages .tg-meals{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px}
+.tg-mealbar,.tg-compare-row{display:flex;align-items:center;gap:12px}
+.tg-mealbar{justify-content:space-between;flex-wrap:wrap}
+.tg-compare{color:var(--gold);border:1px solid #ffbf6955;border-radius:30px;padding:9px 15px;font-size:14px;font-weight:500}
+.tg-compare:hover,.tg-compare:focus-visible{background:#ffbf6915}
+.tg-compare-row{border-bottom:1px solid var(--line);padding:14px 0}
+#content .tg-compare-row img,.tg-compare-row .tg-blank{width:clamp(60px,18vw,102px);aspect-ratio:1;margin:0;flex:none}
+.tg-compare-row>div:last-child{display:grid;gap:4px;overflow-wrap:anywhere}
+.tg-compare-row span,.card .tg-allergens{color:#e7c9a5}
+.tg-meals .card{position:relative;min-width:0;padding:12px;gap:6px}
+.tg-meals .tg-option,.tg-eta{position:absolute;top:23px;z-index:1;background:#100e0ce8;color:#fff4df;letter-spacing:.02em;font-size:12px;padding:5px 9px;border-radius:18px;pointer-events:none;text-transform:none}
+.tg-meals .tg-option{left:22px}
+.tg-eta{right:22px}
+.card:has(.tg-eta){position:relative}
+.tg-meals .dish img{aspect-ratio:2;max-height:204px;object-fit:cover}
+.tg-meals .dish-bottom{border-top:1px solid var(--line);padding-top:12px;flex-wrap:wrap;gap:8px}
+.tg-meals .tg-price strong{font-size:19px;font-variant-numeric:tabular-nums}
+.tg-meals .tg-price small{font-size:13px}
+.tg-blank{background:radial-gradient(ellipse at center,#47321f,#201b17);color:var(--gold)}
+.tg-blank span{font-size:36px}
+@media(max-width:640px){#messages .tg-meals{grid-template-columns:1fr}.tg-mealbar{gap:6px}.tg-meals .primary,.tg-compare{min-height:44px}.tg-meals .dish img{max-height:170px}}
+@media(max-width:370px){.tg-meals .tg-option,.tg-eta{font-size:11px;padding:4px 6px}}
+
+.tg-chat-table {overflow-x:auto;max-width:100%;margin:14px 0;border:1px solid var(--line);border-radius:10px}
+.tg-chat-table table {border-collapse:collapse;width:100%;font-size:14px;text-align:left}
+.tg-chat-table th,.tg-chat-table td {padding:12px;vertical-align:top;border-bottom:1px solid var(--line);min-width:80px}
+.tg-chat-table th {color:var(--gold);background:#ffbf690a}
+.tg-chat-table tr:last-child td {border-bottom:0}

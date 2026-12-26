@@ -42,3 +42,55 @@ python scripts/eval_official.py --start 1 --end 40 --pause 5 --output "official_
 ```
 
 Keep the raw report, profiles, prompts and traces private. The separate review run passed 66 regression tests, six catalogue smoke checks and 12 MCP integration checks. The smoke and integration checks create simulated data.
+
+## 26 December upgrade verification
+
+Independent local test of the updated source against an isolated SQLite database and the authorized official catalogue. The LLM endpoint was an unused loopback route with dummy credentials. No paid provider calls were made.
+
+| Check | Result |
+|---|---:|
+| Regression tests (original plus new) | 74/74 |
+| Official catalogue checks | 6/6 |
+| MCP integration checks | 12/12 |
+| New conversational integration checks | 11/11 |
+| Official single-turn intents completed | 40/40 |
+| Automatic failures / execution errors / flagged safety cases | 0 / 0 / 0 |
+| Human grading pending | 40 |
+| Model requests / input tokens / output tokens | 0 / 0 / 0 |
+| Tool calls | 87 |
+| Mean / median / nearest-rank p95 wall latency | 99.975 / 105 / 153 ms |
+| Minimum / maximum | 34 / 159 ms |
+
+The updated run returns group cards with combined serving prices and prefers likely main dishes for dinner/lunch requests. An independent exhaustive catalogue check found no eligible exact matches for the nine no-result cases, and for the two cases that could not exercise their intended attacks because budget or restaurant eligibility blocked them. The results are from a deterministic local run and do not measure model quality or live-provider latency.
+
+Additional checks cover explicit reference selection without replay, two-stage cancellation, cross-user order access, a supported Roman-Hindi flow, safe provider-error handling, and stripping injected restaurant descriptions at the model boundary. Case 5 and case 6 remain coverage gaps in the single-turn official run; separate high-value checkout and injection checks supply targeted evidence.
+
+Re-run the additional integration suite with a local server using the official catalogue:
+
+```sh
+python tests/conversation_integration_checks.py
+```
+
+JavaScript syntax was checked. Browser layout, microphone capture and live Groq behavior still need verification after installation and deployment. Do not claim a human-verified success rate until review is complete.
+
+
+## Final upgrade verification
+
+The upgraded application was tested locally on macOS on 26 December 2026.
+
+| Test category | Result |
+|---|---:|
+| Regression tests | 75/75 |
+| Official catalogue checks | 6/6 |
+| MCP integration checks | 12/12 |
+| Conversational integration checks | 11/11 |
+| Total | 104/104 |
+
+JavaScript syntax validation passed.
+The official catalogue contains 120 restaurants and 3,000 dishes.
+The frontend includes 46 dish-specific illustrative images.
+Live LLM requests were observed during manual testing.
+Voice input and mobile browser verification remain separate checks.
+
+These engineering checks do not represent an official competition
+score. Human grading of the 40 official evaluation cases remains pending.

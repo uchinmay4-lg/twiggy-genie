@@ -458,8 +458,44 @@ function inline(node, text) {
 function renderMarkdown(node, text) {
   node.replaceChildren();
   let list = null;
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
+  const lines = text.split("\n");
+  const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    const headings = cells(line);
+    const separator = cells(lines[i + 1] || "");
+    if (line.includes("|") && headings.length > 1 &&
+        separator.length === headings.length &&
+        separator.every(c => /^:?-{3,}:?$/.test(c))) {
+      list = null;
+      const wrap = el("div", undefined, "tg-chat-table");
+      const table = el("table"), head = el("thead"), body = el("tbody");
+      const row = el("tr");
+      for (const value of headings) {
+        const th = el("th");
+        th.setAttribute("scope","col");
+        inline(th, value);
+        row.append(th);
+      }
+      head.append(row);
+      table.append(head, body);
+      i++;
+      while (i + 1 < lines.length && lines[i + 1].includes("|")) {
+        const values = cells(lines[i + 1]);
+        if (values.length !== headings.length) break;
+        const row = el("tr");
+        for (const value of values) {
+          const td = el("td");
+          inline(td, value);
+          row.append(td);
+        }
+        body.append(row);
+        i++;
+      }
+      wrap.append(table);
+      node.append(wrap);
+      continue;
+    }
     if (!line) {
       list = null;
       continue;
@@ -497,6 +533,8 @@ const toolNames = {
   track_order: "Checking delivery",
   confirm_large_order: "Checking second confirmation",
   cancel_order: "Cancelling order",
+  order_history: "Reading order history",
+  clear_cart: "Clearing cart",
 };
 function traceEvent(t, v) {
   let row = t.running.find((x) => x.name === v.name && x.state === "running");
@@ -636,15 +674,44 @@ function handle(v, t) {
     renderMarkdown(t.assistant, t.text);
   } else if (v.type === "recommendations") {
     const grid = el("div", undefined, "cards");
-    for (const r of v.cards) grid.append(dishCard(r, r.dish));
-    t.wrap.append(
-      el("small", "Matching dishes · Illustrative photography"),
-      grid,
-    );
+    v.cards.forEach((r,i) => {
+      const card = dishCard(r, r.dish, r.quantity || 1);
+      const tag = el("span", "Option " + (i+1), "tg-option");
+      card.prepend(tag);
+      grid.append(card);
+    });
+    grid.classList.add("tg-meals");
+    const bar = el("div", undefined, "tg-mealbar");
+    bar.append(el("small", "Illustrative photos"));
+    if (v.cards.length > 1) bar.append(action("Compare meals", () => compareDishes(v.cards), "tg-compare"));
+    t.wrap.append(bar, grid);
     controls();
   } else if (v.type === "preview") {
     t.preview = v;
     makePreview(v, t);
+  } else if (v.type === "cancel_review") {
+    retirePreview("Replaced by cancellation review.");
+    const box = el("div", undefined, "preview");
+    box.append(el("h2", "Cancel this order?"),
+      el("p", "#" + v.order.id.slice(0, 8) + " · " + currency(v.order.total)),
+      el("small", "Cancellation is available only before preparation."));
+    const actions = el("div", undefined, "preview-actions");
+    const yes = el("button", "Confirm cancellation"), no = el("button", "Keep order", "secondary");
+    yes.onclick = () => send("confirm cancellation");
+    no.onclick = () => send("keep order");
+    const note = el("small", "Confirm promptly before preparation starts.", "expired");
+    actions.append(yes, no);
+    box.append(actions, note);
+    t.wrap.append(box);
+    activePreview = {box,yes,no,note,revision:cartData?.revision,
+      timer:setTimeout(() => retirePreview("Cancellation review expired."),60000)};
+    controls();
+  } else if (v.type === "tracking") {
+    retirePreview("Order status updated.");
+    orderId = v.order.id;
+    openDrawer(true);
+    renderOrder(v.order);
+    track();
   } else if (v.type === "order") {
     retirePreview("Order placed.");
     orderId = v.order.id;
@@ -667,12 +734,20 @@ function handle(v, t) {
       " · " +
       (v.latency_ms / 1000).toFixed(2) +
       " s · " +
-      (v.mode === "llm" ? "AI mode" : "Command demo");
+      (v.provider_requests > 0 ? "AI · " + v.provider_requests + " model request" + (v.provider_requests === 1 ? "" : "s") :
+        v.provider_requests === 0 ? "Direct tools · no model request" : (v.mode === "llm" ? "AI mode" : "Command demo"));
   }
   scroll();
 }
 async function send(msg) {
   if (isBusy || isMutating || !msg.trim()) return;
+  if (/^compare(?: the)? meals[.!?]?$/i.test(msg.trim())) {
+    const buttons = $("#messages").querySelectorAll(".tg-mealbar .tg-compare");
+    if (buttons.length) {
+      buttons[buttons.length - 1].click();
+      return;
+    }
+  }
   retirePreview("A new message was sent.");
   isBusy = true;
   controls();
@@ -893,7 +968,12 @@ const categories = [
 ];
 function photo(i) {
   // Missing or unknown photos must never display an unrelated dish.
-  const unavailable = () => el("div", "Photo unavailable", "dish-photo-placeholder");
+  const unavailable = () => {
+    const spot = el("div", undefined, "dish-photo-placeholder tg-blank");
+    spot.append(el("span","restaurant","material-symbols-outlined"));
+    spot.setAttribute("aria-label","Dish photo unavailable");
+    return spot;
+  };
   if (i == null) return unavailable();
   const img = el("img");
   img.src = "/static/assets/" + (typeof i === "string" ? "dish-photos/" + i + ".jpg" : "food" + i + ".png");
@@ -939,35 +1019,52 @@ $("#reset").onclick = () => {
 };
 // Match catalog dish names, never infer a dish photo from cuisine or keywords.
 const dishPhotos = Object.freeze({
+  "aloo paratha": "aloo-paratha",
   "bhel puri": "bhel-puri",
+  "butter chicken": "butter-chicken",
   "chettinad chicken": "chettinad-chicken",
   "chicken kathi roll": "chicken-kathi-roll",
   "chilli paneer": "chilli-paneer",
   "chocolate brownie": "chocolate-brownie",
   "chole bhature": "chole-bhature",
+  "crab masala": "crab-masala",
+  "dabeli": "dabeli",
+  "dal makhani": "dal-makhani",
+  "egg biryani": "egg-biryani",
   "egg fried rice": "egg-fried-rice",
+  "fish fry": "fish-fry",
   "fruit custard": "fruit-custard",
   "grilled chicken bowl": "grilled-chicken-bowl",
   "gulab jamun": "gulab-jamun",
+  "hyderabadi chicken biryani": "hyderabadi-chicken-biryani",
   "idli sambar": "idli-sambar",
   "jeera rice": "jeera-rice",
+  "kadai paneer": "kadai-paneer",
   "kung pao chicken": "kung-pao-chicken",
   "lemon rice": "lemon-rice",
   "masala dosa": "masala-dosa",
   "medu vada": "medu-vada",
+  "millet khichdi": "millet-khichdi",
+  "mutton biryani": "mutton-biryani",
   "mysore masala dosa": "mysore-masala-dosa",
+  "paneer biryani": "paneer-biryani",
+  "paneer butter masala": "paneer-butter-masala",
   "paneer tikka salad": "paneer-tikka-salad",
   "pani puri": "pani-puri",
   "pav bhaji": "pav-bhaji",
   "peanut chikki": "peanut-chikki",
+  "prawn curry": "prawn-curry",
   "quinoa salad": "quinoa-salad",
   "rasmalai": "rasmalai",
   "rava upma": "rava-upma",
+  "rogan josh": "rogan-josh",
   "schezwan fried rice": "schezwan-fried-rice",
   "sprouts chaat": "sprouts-chaat",
   "vada pav": "vada-pav",
+  "veg dum biryani": "veg-dum-biryani",
   "veg hakka noodles": "veg-hakka-noodles",
-  "veg manchurian": "veg-manchurian"
+  "veg manchurian": "veg-manchurian",
+  "veg thali (coastal)": "veg-thali-coastal"
 });
 const cuisinePhotos = Object.freeze({
   "south indian": 2,
@@ -977,7 +1074,7 @@ const cuisinePhotos = Object.freeze({
   "biryani": 6,
   "desserts": 7,
   "healthy": "quinoa-salad",
-  "seafood": null
+  "seafood": "fish-fry"
 });
 function cover(r, d) {
   if (d) {
@@ -989,15 +1086,34 @@ function cover(r, d) {
   const cuisine = String(r?.cuisine || "").toLowerCase().trim();
   return Object.hasOwn(cuisinePhotos, cuisine) ? cuisinePhotos[cuisine] : null;
 }
-function dishCard(r, d) {
+function listedAllergens(d) {
+  return d.allergens?.length ? "Contains " + d.allergens.join(", ").replaceAll("_", " ")
+    : d.allergens ? "No allergens listed" : "Allergens unknown";
+}
+function compareDishes(cards) {
+  const rows = cards.map(({dish,quantity=1,name}, i) => {
+    const row = el("section", undefined, "tg-compare-row");
+    const info = el("div");
+    info.append(el("small", "Option " + (i+1) + " · " + name), el("strong", dish.name),
+      el("span", quantity + " × " + currency(dish.price) + " = " + currency(dish.price*quantity)),
+      el("small", Number.isFinite(dish.eta_minutes) ? "Delivery in ~" + dish.eta_minutes + " min" : dish.prep_minutes + " min prep"),
+      el("small", dietName(dish.diet) + " · " + dish.spice + " · " + listedAllergens(dish)));
+    row.append(photo(cover(null,dish)), info);
+    return row;
+  });
+  modal(el("h2","Compare meals"), ...rows,
+    el("small","Each total is for one option. Catalogue data cannot rule out cross-contact."),
+    action("Back to dishes", () => detail.close(), "primary"));
+}
+function dishCard(r, d, quantity = 1) {
   const box = el("article", undefined, "card"),
     add = action(
-      "+ Add",
+      quantity > 1 ? "+ Add " + quantity : "+ Add",
       async () => {
         if (isBusy || isMutating) return;
         const q =
           cartData?.items.find((l) => l.dish.id === d.id)?.quantity || 0;
-        await editCart(d.id, q + 1);
+        await editCart(d.id, q + quantity);
         openDrawer();
       },
       "primary",
@@ -1023,12 +1139,18 @@ function dishCard(r, d) {
             (d.allergens ? "None listed" : "Unknown")),
       ),
       el("small", "Catalogue data cannot rule out cross-contact."),
-      action("Add to cart", () => add.click(), "primary"),
+      el("strong", (quantity > 1 ? quantity + " servings · " : "Total · ") + currency(quantity*d.price)),
+      action(quantity > 1 ? "Add " + quantity + " to cart" : "Add to cart", () => { detail.close(); add.click(); }, "primary"),
     );
   const head = action(d.name, inspect, "dish");
   head.prepend(photo(cover(r, d)));
+  head.setAttribute("aria-label", "View details for " + d.name);
+  if (Number.isFinite(d.eta_minutes)) head.append(el("span", "~" + d.eta_minutes + " min delivery", "tg-eta"));
   const foot = el("div", undefined, "dish-bottom");
-  foot.append(el("strong", currency(d.price)), add);
+  const price = el("div", undefined, "tg-price");
+  price.append(el("strong", currency(d.price * quantity)));
+  if (quantity > 1) price.append(el("small", quantity + " × " + currency(d.price)));
+  foot.append(price, add);
   box.append(
     head,
     action(
@@ -1043,6 +1165,7 @@ function dishCard(r, d) {
       "small",
       dietName(d.diet) + " · " + d.spice + " · " + d.prep_minutes + " min prep",
     ),
+    el("small", listedAllergens(d), "tg-allergens"),
     foot,
   );
   return box;
@@ -1237,3 +1360,57 @@ function cancelAction(o) {
     ),
   );
 }
+
+// Browser-native speech input is optional, and never sends or confirms an order automatically.
+(function setupVoiceInput() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition || !window.isSecureContext) return;
+  const composer = $("#composer"), field = $("#message");
+  const controlsBox = el("div", undefined, "tg-voice");
+  const lang = el("select");
+  lang.setAttribute("aria-label", "Voice input language");
+  [["en-IN","EN"],["hi-IN","HI"],["kn-IN","KN"]].forEach(([value,label]) => {
+    const opt = el("option", label); opt.value=value; lang.append(opt);
+  });
+  const mic = el("button", undefined, "tg-mic");
+  mic.type="button"; mic.setAttribute("aria-label","Start voice input"); mic.setAttribute("aria-pressed","false");
+  const icon = el("span","mic","icon"); mic.append(icon);
+  const status=el("small","","tg-voice-status");
+  status.setAttribute("role","status");
+  controlsBox.append(lang,mic);
+  composer.insertBefore(controlsBox,$("#send"));
+  composer.after(status);
+  let recognition=null, original="";
+  mic.onclick=() => {
+    if (recognition) { recognition.stop(); return; }
+    if (isBusy || isMutating) return;
+    if (!sessionStorage.getItem("twiggy_voice_notice")) {
+      if (!window.confirm("Voice input uses your browser's speech service, which may process audio online. Review the transcript before sending. Continue?")) return;
+      sessionStorage.setItem("twiggy_voice_notice","1");
+    }
+    const current=new Recognition(); recognition=current; original=field.value;
+    current.lang=lang.value; current.continuous=false; current.interimResults=true;
+    mic.setAttribute("aria-pressed","true"); mic.setAttribute("aria-label","Stop voice input");
+    icon.textContent="stop"; lang.disabled=true;
+    status.textContent="Listening…";
+    current.onresult=(e)=>{
+      if (recognition!==current) return;
+      const parts=Array.from(e.results).map(r=>r[0].transcript).join(" ");
+      field.value=(original ? original+" " : "")+parts;
+      field.value=field.value.slice(0,2000);
+      status.textContent="Review your transcript before sending.";
+    };
+    current.onerror=()=>{status.textContent="Voice input unavailable. You can still type your request.";};
+    current.onend=()=>{
+      if (recognition!==current) return;
+      recognition=null; mic.setAttribute("aria-pressed","false"); mic.setAttribute("aria-label","Start voice input");
+      icon.textContent="mic"; lang.disabled=false;
+      if(status.textContent==="Listening…") status.textContent="No speech detected. Try again or type.";
+    };
+    try { current.start(); } catch { current.onend(); status.textContent="Voice input could not start."; }
+  };
+  composer.addEventListener("submit", (e)=>{
+    if(recognition){e.preventDefault(); e.stopImmediatePropagation(); recognition.stop();
+      status.textContent="Review the transcript, then press Send.";}
+  },true);
+})();

@@ -8,7 +8,9 @@ For hosted evaluation, use `POST https://twiggy-genie-production-9d60fdee.up.rai
 
 ## Features
 
-- Natural-language food discovery and multi-turn cart edits.
+- Natural-language food discovery and multi-turn cart edits, with server-owned references to the latest displayed choices.
+- Group recommendations with serving counts and combined prices, conversational history and tracking, and explicit cancellation review.
+- Optional browser speech input in English, Hindi or Kannada where supported. Transcripts are editable and never sent automatically. Limited Roman-Hindi commands can run directly without an LLM.
 - Catalogue filters for city, cuisine, diet, allergen, budget, spice, rating and estimated delivery time.
 - Signup/login, preferences, cart, past orders, reorder and simulated tracking.
 - Per-user bearer-authenticated Streamable HTTP MCP, with typed tool inputs and outputs.
@@ -43,7 +45,7 @@ FastAPI application
        Official JSON + SQLite
 ```
 
-The LLM interprets requests and selects tools; the backend owns identity, catalogue lookup, cart calculations, eligibility, confirmation and order state. Tool events stream as execution proceeds. Response text is chunked after the model returns; true provider-token streaming is not implemented.
+The LLM interprets requests and selects tools; the backend owns identity, catalogue lookup, cart calculations, eligibility, confirmation and order state. Tool events stream as execution proceeds. Response text is chunked after the model returns; true provider-token streaming is not implemented. Metrics distinguish direct tool turns from actual model requests.
 
 ## Run locally (Mac/Linux)
 
@@ -140,7 +142,7 @@ Additional tools: `get_profile`, `restrict_order`, `update_cart`, `swap_cart_ite
 
 Example sequence: search → menu → add → view → preview → user approval → place → track. For orders above ₹2,000, obtain a second explicit human approval and an approval ID via `confirm_large_order`. External clients must follow that consent flow; the first chat approval alone does not place such an order.
 
-The LLM cannot directly call `place_order`, `confirm_large_order`, `cancel_order` or `clear_cart`. Chat confirmation is mediated by the application. Cancellation is available through the authorized REST/MCP interfaces; full conversational cancellation is not yet implemented.
+The LLM cannot directly call `place_order`, `confirm_large_order`, `cancel_order` or `clear_cart`. Chat confirmation is mediated by the application. Conversational cancellation is supported through an explicit cancellation review tied to one owned order and a separate `confirm cancellation` action. The model cannot authorize it. It is also available through the authorized REST/MCP interfaces.
 
 ## REST API
 
@@ -216,6 +218,19 @@ Railway health reported 120 restaurants and 3,000 dishes on 24 December 2026. Th
 
 ## Known limits
 
-The interface has dedicated imagery for 29 of 46 dish families. Missing images show a neutral placeholder. Model access depends on provider availability. Raw evaluation files, private datasets, credentials and user databases must stay out of Git.
+The interface includes 46 dish-family illustrations. Missing images show a neutral placeholder. Model access depends on provider availability. Raw evaluation files, private datasets, credentials and user databases must stay out of Git.
 
 See [data mapping](docs/DATA_MAPPING.md) for catalogue conversion.
+
+## Demo the upgraded workflows
+
+Use an isolated demo profile. For group ordering, set the budget to ₹3,000 and start a fresh chat.
+
+1. Ask for `masala dosa for two` and inspect the combined serving prices.
+2. Say `add the first dish to my cart and show me the total`, then `review order`.
+3. Confirm the simulation and immediately say `cancel my order`. Review the cancellation and confirm it before preparation begins.
+4. Ask `show my orders` and verify the cancelled status.
+5. Try `mujhe 300 rupaye ke andar veg khana chahiye` in a fresh chat with an empty cart. Say `pehla option add karo`.
+6. Optionally use the microphone button in a supported secure browser. Microphone input is provided by the browser's speech service (which may process audio online). Read and correct the transcript before sending.
+
+Free-form multilingual conversation depends on the configured model. The deterministic Hinglish subset is deliberately limited. The browser microphone and live model behavior require separate testing on the deployment.

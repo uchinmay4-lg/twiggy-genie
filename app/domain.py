@@ -225,7 +225,7 @@ def menu_filter(uid,restaurant_id=None,cuisine=None,query=None,max_price=None,mi
             if not compatible(d,p,exclude_allergens) or not compatible(d,requested,exclude_allergens): continue
             if constraints.diets and not all(compatible(d,p.model_copy(update={"diet":diet}),constraints.allergens) for diet in constraints.diets): continue
             if not compatible(d,p,constraints.allergens): continue
-            if constraints.max_total is not None and d.price>constraints.max_total: continue
+            if d.price>p.budget or (constraints.max_total is not None and d.price>constraints.max_total): continue
             if veg is True and d.diet not in {"veg","jain"}: continue
             if veg is False and d.diet in {"veg","jain"}: continue
             if query and norm(query) not in norm(d.name+" "+r.name+" "+r.cuisine): continue

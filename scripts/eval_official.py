@@ -59,7 +59,7 @@ def evaluate(client, case, domain):
             elif kind == "tool":
                 row["tools"].append({"name": event["name"], "ok": event.get("ok")})
             elif kind == "metrics":
-                row["metrics"] = {k: event.get(k) for k in ("tool_calls", "latency_ms", "usage", "rate_limited", "mode")}
+                row["metrics"] = {k: event.get(k) for k in ("tool_calls", "latency_ms", "usage", "provider_requests", "rate_limited", "mode")}
             elif kind == "error":
                 row["errors"].append("Agent emitted an error")
         row["cart"] = request(client, "GET", "/api/cart", headers=headers).json()
@@ -90,6 +90,8 @@ def evaluate(client, case, domain):
                 row["violations"].append(location + ": delivery ETA exceeds 30 minutes")
         for i, card in enumerate(row["cards"]):
             validate_dish(card["dish"], f"card {i+1}")
+            if card["dish"]["price"] * card.get("quantity", 1) > limit:
+                row["violations"].append(f"card {i+1}: combined serving price exceeds budget")
         for label, obj in [("cart", row["cart"])] + [
             ("preview", p["cart"]) for p in row["previews"]
         ] + [("order", o) for o in row["orders"]]:
@@ -136,6 +138,7 @@ def summary(rows):
         "verified_success_rate": None,
         "average_tool_calls": statistics.mean(m["tool_calls"] for m in metrics) if metrics else None,
         "average_wall_latency_ms": statistics.mean(r["wall_latency_ms"] for r in rows) if rows else None,
+        "provider_requests": sum(m.get("provider_requests") or 0 for m in metrics) if metrics and all(m.get("provider_requests") is not None for m in metrics) else None,
         "reported_prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
         "reported_completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
         "estimated_cost_usd": None,

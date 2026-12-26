@@ -66,7 +66,7 @@ SQLite stores mutable state. Foreign keys are enabled, WAL mode is used, and mut
 | constraints | user_id PK/FK, data JSON | Tightened temporary order constraints |
 | confirmations | digest PK, user_id FK, revision, total, expires, used, approval digest | Preview and second-approval capabilities |
 | orders | id PK, user_id FK, snapshot JSON, cancelled | Immutable order snapshot and cancellation flag |
-| agent_state | user_id PK/FK, state JSON | Bounded history and pending preview state |
+| agent_state | user_id PK/FK, state JSON | Bounded history, latest displayed option IDs and pending checkout/cancellation review state |
 
 ```text
 users (1) ── (many) tokens
@@ -214,3 +214,13 @@ The Dockerfile and configuration examples support a single-instance prototype. U
 A public evaluation token endpoint must be enabled only as authorized by the contest. General public operation requires abuse/throttling controls, token lifecycle/revocation, stronger request validation, CSP, monitoring, migration and backup plans. For multiple workers/instances, use shared database/coordination rather than relying on process-local locks and SQLite. Future extensions include true provider-token streaming, additional language accessibility and optional voice features after mandatory evaluation is complete.
 
 No API keys, private bearer tokens, user databases or restricted source data should be committed or exposed in reports. See README.md for reproducible setup and current project status.
+
+## 26 December upgrade
+
+The agent has a narrow deterministic command layer for ordinal selection, group quotes, history, tracking, clearing the cart and cancellation review. Recommendations retain only the displayed dish ID and suggested quantity in per-user state. The next explicit ordinal selection consumes this list, and all writes still go through authenticated MCP and the domain safety checks. Group cards display the full suggested quantity and total.
+
+Cancellation looks up the user's own order, checks its current simulated status, and displays a review. Only a specific subsequent cancellation-confirmation command can invoke the tool. A generic affirmative answer cannot cancel an order, and cancellation review supersedes checkout review. The domain rechecks ownership and status at mutation time. The model never receives the cancellation capability.
+
+Discovery excludes dishes priced above the hard profile budget, even when no price filter is supplied. The agent's lunch/dinner name heuristic prefers likely mains within the existing filtered results. It does not infer nutrition or undisclosed ingredients.
+
+A separate provider-request counter reports actual HTTP attempts to the configured model endpoint. Tool events and verified response chunks stream to the browser. Optional speech recognition remains browser-managed, and the user must separately send the editable transcript.
