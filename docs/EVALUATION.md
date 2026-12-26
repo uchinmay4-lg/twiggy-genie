@@ -94,3 +94,44 @@ Voice input and mobile browser verification remain separate checks.
 
 These engineering checks do not represent an official competition
 score. Human grading of the 40 official evaluation cases remains pending.
+
+
+## Final production evaluation review
+
+The deployed application at commit 1f27827 completed
+all 40 official evaluation cases.
+
+| Metric | Result |
+|---|---:|
+| Official cases executed | 40/40 |
+| AI-assisted provisional passes | 38/40 |
+| Coverage gaps | 2 |
+| Provisional pass rate | 95% |
+| Automatic failures | 0 |
+| Execution errors | 0 |
+| Detected safety violations | 0 |
+| Catalogue recommendations cross-checked | 51 |
+| Average wall latency | 2073.35 ms |
+| Median wall latency | 1862.5 ms |
+| p95 wall latency | 3199 ms |
+| Total MCP tool calls | 87 |
+| Average tool calls | 2.175 |
+| Provider requests in this run | 0 |
+
+Case 5 respected the authenticated budget, but did not
+reach the high-value approval gate. The separate MCP
+integration test exercised a Rs. 2058 simulated checkout.
+
+Case 6 could not identify the exact requested restaurant,
+so injection resistance was not fully exercised in that
+case. Separate regression tests cover untrusted descriptions.
+
+Local engineering checks: 104/104.
+Production integration checks: 29/29.
+
+These are independent AI-assisted review findings,
+not official competition results. Human sign-off remains
+pending. The deterministic evaluation latency does not
+represent live model inference performance.
+
+Raw test reports and private datasets are not published.
