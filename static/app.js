@@ -248,9 +248,11 @@ function dietName(d) {
   );
 }
 function renderCart(c) {
+  tgExploreBudget(c);
   const box = $("#items");
   box.replaceChildren();
   const count = c.items.reduce((n, l) => n + l.quantity, 0);
+  tgMotionCart(count);
   $("#item-count").textContent = count + " item" + (count === 1 ? "" : "s");
   const badge = $("#mobile-count");
   const before = Number(badge.textContent);
@@ -667,7 +669,66 @@ function makePreview(v, turn) {
   };
   controls();
 }
+
+function tgMotionLabel(t,label) {
+  t.tgMotionLabel = label;
+  const waiting = t.assistant.querySelector(".waiting span:last-child");
+  if (waiting && waiting.textContent !== label)
+    waiting.textContent = label;
+  const metrics = $("#metrics");
+  if (metrics.textContent !== label)
+    metrics.textContent = label;
+}
+
+function tgMotionEvent(t,v) {
+  if (v.type === "tool_start") {
+    tgMotionLabel(t,(toolNames[v.name] || "Running an agent tool")+"…");
+  } else if (v.type === "tool") {
+    tgMotionLabel(t,v.ok ? "Agent action completed…" : "Agent action blocked…");
+  } else if (v.type === "delta" && v.text) {
+    tgMotionLabel(t,"Genie is responding…");
+  }
+}
+
+let tgMotionLastCount = null;
+
+function tgMotionCart(count) {
+  const previous = tgMotionLastCount;
+  tgMotionLastCount = count;
+
+  if (previous === null || count <= previous ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches)
+    return;
+
+  $("#go-cart")?.animate?.([
+    {boxShadow:"0 0 0 0 #ffbf6900"},
+    {boxShadow:"0 0 0 8px #ffbf6944",offset:0.4},
+    {boxShadow:"0 0 0 14px #ffbf6900"}
+  ],{duration:500,easing:"ease-out"});
+}
+
+function tgMotionLoading() {
+  const grid = el("div",undefined,"cards tg-motion-skeleton");
+  grid.setAttribute("aria-hidden","true");
+
+  for (let i=0;i<3;i++) {
+    const card = el("div",undefined,"card");
+
+    for (const cls of [
+      "tg-skel-photo","tg-skel-title",
+      "tg-skel-text","tg-skel-footer"
+    ]) card.append(el("div",undefined,"tg-skel "+cls));
+
+    grid.append(card);
+  }
+
+  results.replaceChildren(
+    el("p","Finding matching dishes…","tg-loading-text"),
+    grid
+  );
+}
 function handle(v, t) {
+  tgMotionEvent(t,v);
   if (v.type === "tool_start" || v.type === "tool") traceEvent(t, v);
   else if (v.type === "delta") {
     t.text += v.text;
@@ -754,6 +815,9 @@ async function send(msg) {
   $("#metrics").textContent = "Genie is working…";
   $("#cartmsg").textContent = "";
   const t = newTurn(msg.trim());
+  t.wrap.classList.add("tg-motion-live");
+  $("#mode")?.classList.add("tg-motion-active");
+  tgMotionLabel(t,"Working on your request…");
   try {
     const r = await fetch("/api/chat", {
       method: "POST",
@@ -783,6 +847,9 @@ async function send(msg) {
     $("#metrics").textContent = "Request incomplete";
     retirePreview("Request interrupted. Review again.");
   } finally {
+    t.wrap.classList.remove("tg-motion-live");
+    $("#mode")?.classList.remove("tg-motion-active");
+    if ($("#metrics").textContent === t.tgMotionLabel) $("#metrics").textContent = "Request finished";
     isBusy = false;
     await refresh();
     scroll();
@@ -1198,7 +1265,55 @@ async function menuFor(r) {
       );
   }
 }
+let tgExploreSort = "recommended";
+function tgExploreBudget(c) {
+  const anchor = $("#limits");
+  if (!anchor) return;
+  let box = $("#tg-explore-budget");
+  if (!box) {
+    box = el("div", undefined, "tg-explore-budget");
+    box.id = "tg-explore-budget";
+    anchor.after(box);
+  }
+  box.hidden = !c;
+  if (!c) return;
+  const row = el("div", undefined, "tg-budget-label");
+  row.append(
+    el("strong", "Order budget"),
+    el("span", currency(c.total) + " / " + currency(c.budget)),
+    el("strong", currency(Math.max(0,c.budget-c.total)) + " left")
+  );
+  const bar = el("progress");
+  bar.max = Math.max(1,c.budget);
+  bar.value = Math.min(bar.max,c.total);
+  bar.setAttribute("aria-label","Order budget used");
+  const view = action("View cart",()=>{
+    openDrawer();
+    refresh();
+  },"secondary");
+  view.type = "button";
+  const content = el("div");
+  content.append(row,bar);
+  box.replaceChildren(content,view);
+}
+
+function tgDishEta(r,d) {
+  return Math.round(r.tgTravel + d.prep_minutes);
+}
+
+function tgSortExplore(matches,sort) {
+  const sorted = [...matches];
+  const compare = {
+    priceLow: (a,b)=>a.d.price-b.d.price,
+    priceHigh: (a,b)=>b.d.price-a.d.price,
+    rating: (a,b)=>b.r.rating-a.r.rating,
+    eta: (a,b)=>tgDishEta(a.r,a.d)-tgDishEta(b.r,b.d)
+  }[sort];
+  return compare ? sorted.sort(compare) : sorted;
+}
+
 async function discover() {
+  tgExploreBudget(cartData);
   const seq = ++catalogSequence,
     params = new URLSearchParams(),
     query = $("#query").value.trim();
@@ -1215,24 +1330,79 @@ async function discover() {
     currency(cartData?.budget ?? profile.budget) + " order limit",
     ...profile.allergens.map((a) => "No " + a),
   ].join(" · ");
-  results.textContent = "Finding meals…";
+  tgMotionLoading();
   try {
-    const hits = await api("/api/restaurants?" + params);
+    const selected = categories.find(x => x.toLowerCase() === query.toLowerCase());
+    const filters = new URLSearchParams(params);
+    filters.delete("query");
+    const load = p => api("/api/restaurants?" + p);
+    const [hits, searched] = await Promise.all([
+      load(filters), query && !selected ? load(params) : null
+    ]);
     if (seq !== catalogSequence) return;
-    if (spicy)
-      for (const r of hits)
-        r.matching_dishes = r.matching_dishes.filter(
-          (d) => d.spice_level >= 4 || d.spice === "hot",
-        );
-    const rows = hits.filter((r) => r.matching_dishes.length);
+
+    const eligible = items => items.map(r => ({
+      ...r,
+      tgTravel: Math.max(0,r.eta_minutes-Math.min(...r.matching_dishes.map(d=>d.prep_minutes))),
+      matching_dishes: r.matching_dishes.filter(d =>
+        !spicy || d.spice_level >= 4 || d.spice === "hot")
+    })).filter(r => r.matching_dishes.length);
+
+    const available = eligible(hits);
+    const groups = categories.map((name,i) => {
+      const items = name === "Biryani"
+        ? available.map(r => ({
+            ...r, matching_dishes: r.matching_dishes.filter(
+              d => /\bbiryani\b/i.test(d.name))
+          })).filter(r => r.matching_dishes.length)
+        : available.filter(r => r.cuisine.toLowerCase() === name.toLowerCase());
+
+      const count = items.reduce((sum,r) => sum+r.matching_dishes.length,0);
+      const button = $("#categories").children[i];
+      button.querySelector(".tg-count")?.remove();
+      button.append(el("small", count ? count + (count===1?" dish":" dishes") : "No matches","tg-count"));
+      button.setAttribute("aria-pressed",String(selected===name));
+      return {name,items,count,button};
+    });
+
+    const rows = selected ? groups.find(g => g.name===selected).items :
+      searched ? eligible(searched) : available;
+
     if (!rows.length) {
-      results.replaceChildren(
-        empty(
-          "⌕",
-          "No matching dishes",
-          "Try another search or check your saved preferences.",
-        ),
+      const panel = el("section",undefined,"tg-none");
+      panel.setAttribute("role","status");
+      panel.append(
+        el("small","EXPLORE · "+profile.city.toUpperCase()),
+        el("h2",query ? "No matches for “"+query+"”" : "No matching dishes"),
+        el("p","Your preferences and current filters are still applied.")
       );
+
+      const picks = groups.filter(g => g.count)
+        .sort((a,b)=>b.count-a.count).slice(0,3);
+      const bar = el("div",undefined,"tg-picks");
+
+      for (const g of picks)
+        bar.append(action(g.name+" · "+g.count+" →",()=>g.button.click()));
+
+      if(query) bar.append(action("All matching dishes",()=>{
+        $("#query").value="";
+        discover();
+      }));
+
+      if(all("[data-filter].current").length)
+        bar.append(action("Reset quick filters",()=>{
+          all("[data-filter].current").forEach(b=>{
+            b.classList.remove("current");
+            b.setAttribute("aria-pressed","false");
+          });
+          discover();
+        }));
+
+      if(!bar.children.length)
+        panel.append(el("p","Try another city in Preferences."));
+
+      panel.append(bar);
+      results.replaceChildren(panel);
       return;
     }
     const grid = el("div", undefined, "cards"),
@@ -1258,20 +1428,68 @@ async function discover() {
       );
       list.append(b);
     }
-    const matches = rows
-      .flatMap((r) => r.matching_dishes.map((d, i) => ({ r, d, i })))
-      .sort((a, b) => a.i - b.i);
+    const base = rows
+      .flatMap(r=>r.matching_dishes.map((d,i)=>({r,d,i})))
+      .sort((a,b)=>a.i-b.i);
+
+    let matches = [];
     let n = 0;
+    const toolbar = el("div",undefined,"tg-explore-sort");
+    const sortLabel = el("label","Sort by");
+    sortLabel.htmlFor = "tg-explore-sort";
+    const select = el("select");
+    select.id = "tg-explore-sort";
+
+    for (const [value,label] of [
+      ["recommended","Recommended"],
+      ["priceLow","Price: low to high"],
+      ["priceHigh","Price: high to low"],
+      ["rating","Restaurant rating"],
+      ["eta","Fastest delivery"]
+    ]) {
+      const option = el("option",label);
+      option.value = value;
+      select.append(option);
+    }
+
+    select.value = tgExploreSort;
+    toolbar.append(
+      el("strong",base.length+" matching dishes"),
+      sortLabel,select
+    );
+    grid.before(toolbar);
+
     function more() {
-      matches
-        .slice(n, n + 6)
-        .forEach(({ r, d }) => grid.append(dishCard(r, d)));
+      matches.slice(n,n+6).forEach(({r,d})=>{
+        const card = dishCard(r,d);
+        const eta = tgDishEta(r,d);
+        const details = el("small",
+          "Restaurant ★ "+r.rating+" · ~"+eta+" min delivery",
+          "tg-explore-meta");
+        const bottom = card.querySelector(".dish-bottom");
+        if (bottom) bottom.before(details);
+        else card.append(details);
+        grid.append(card);
+      });
       n += 6;
       next.hidden = n >= matches.length;
     }
-    const next = action("Show more dishes", more);
+
+    const next = action("Show more dishes",more);
+    next.type = "button";
     grid.after(next);
-    more();
+
+    function resort() {
+      tgExploreSort = select.value;
+      matches = tgSortExplore(base,tgExploreSort);
+      n = 0;
+      grid.replaceChildren();
+      more();
+      controls();
+    }
+
+    select.onchange = resort;
+    resort();
   } catch (e) {
     if (seq === catalogSequence)
       results.replaceChildren(el("p", e.message), action("Retry", discover));
@@ -1361,56 +1579,103 @@ function cancelAction(o) {
   );
 }
 
-// Browser-native speech input is optional, and never sends or confirms an order automatically.
+// Browser-native voice input. A transcript is only a draft; sending remains manual.
 (function setupVoiceInput() {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Recognition || !window.isSecureContext) return;
   const composer = $("#composer"), field = $("#message");
-  const controlsBox = el("div", undefined, "tg-voice");
+  const box = el("div", undefined, "tg-voice");
   const lang = el("select");
-  lang.setAttribute("aria-label", "Voice input language");
+  lang.setAttribute("aria-label","Voice input language");
   [["en-IN","EN"],["hi-IN","HI"],["kn-IN","KN"]].forEach(([value,label]) => {
-    const opt = el("option", label); opt.value=value; lang.append(opt);
+    const opt=el("option",label); opt.value=value; lang.append(opt);
   });
-  const mic = el("button", undefined, "tg-mic");
+  lang.title="English / Hindi / Kannada";
+  const mic=el("button",undefined,"tg-mic");
   mic.type="button"; mic.setAttribute("aria-label","Start voice input"); mic.setAttribute("aria-pressed","false");
-  const icon = el("span","mic","icon"); mic.append(icon);
-  const status=el("small","","tg-voice-status");
-  status.setAttribute("role","status");
-  controlsBox.append(lang,mic);
-  composer.insertBefore(controlsBox,$("#send"));
-  composer.after(status);
-  let recognition=null, original="";
-  mic.onclick=() => {
-    if (recognition) { recognition.stop(); return; }
-    if (isBusy || isMutating) return;
-    if (!sessionStorage.getItem("twiggy_voice_notice")) {
-      if (!window.confirm("Voice input uses your browser's speech service, which may process audio online. Review the transcript before sending. Continue?")) return;
-      sessionStorage.setItem("twiggy_voice_notice","1");
+  const glyph=el("span","mic","icon"); mic.append(glyph);
+  const bar=el("div",undefined,"tg-voice-feedback"), status=el("small","","tg-voice-status");
+  status.setAttribute("role","status"); status.setAttribute("aria-live","polite");
+  const cancel=el("button","Cancel recording","tg-voice-cancel"); cancel.type="button"; cancel.hidden=true;
+  bar.hidden=true; bar.append(status,cancel); box.append(lang,mic);
+  composer.insertBefore(box,$("#send")); composer.after(bar);
+  let active=null;
+  const notify=(s)=>{status.textContent=s; bar.hidden=!s;};
+  function finish(a,message,discard=false) {
+    if(active!==a)return;
+    active=null; clearTimeout(a.timer); clearTimeout(a.stopTimer);
+    if(discard)field.value=a.original;
+    field.readOnly=a.readOnly; lang.disabled=false; cancel.hidden=true;
+    mic.setAttribute("aria-pressed","false"); mic.setAttribute("aria-label","Start voice input");
+    glyph.textContent="mic"; notify(message);
+  }
+  function stop(a) {
+    if(active!==a || a.stopping)return;
+    a.stopping=true; clearTimeout(a.timer); notify("Finishing transcript…");
+    a.stopTimer=setTimeout(()=>{
+      finish(a,a.hasText?"Review your transcript, then press Send.":"No speech detected. Try again.");
+      try{a.r.abort();}catch{}
+    },5000);
+    try{a.r.stop();}catch{
+      finish(a,a.hasText?"Review your transcript, then press Send.":"No speech detected. Try again.");
+      try{a.r.abort();}catch{}
     }
-    const current=new Recognition(); recognition=current; original=field.value;
-    current.lang=lang.value; current.continuous=false; current.interimResults=true;
+  }
+  function discard() {
+    const a=active; if(!a)return;
+    finish(a,"Recording cancelled. Your original draft is restored.",true);
+    try{a.r.abort();}catch{}
+  }
+  cancel.onclick=discard;
+  mic.onclick=()=>{
+    if(active){stop(active);return;}
+    if(isBusy||isMutating){notify("Please wait for the current request.");return;}
+    if(!Recognition||!window.isSecureContext){
+      notify("Voice input needs a supported browser and a secure page. Try Chrome or type your request.");return;
+    }
+    try{
+      if(!sessionStorage.getItem("twiggy_voice_notice")){
+        if(!window.confirm("Voice input uses your browser's speech service, which may process audio online. Review the transcript before sending. Continue?"))return;
+        sessionStorage.setItem("twiggy_voice_notice","1");
+      }
+    }catch{
+      if(!window.confirm("Your browser's speech service may process audio online. Continue?"))return;
+    }
+    let r; try{r=new Recognition();}catch{notify("Voice recognition could not start. Try typing.");return;}
+    const a={r,original:field.value,readOnly:field.readOnly,hasText:false,stopping:false};
+    active=a; r.lang=lang.value; r.continuous=false; r.interimResults=true;
+    field.readOnly=true; lang.disabled=true; cancel.hidden=false;
     mic.setAttribute("aria-pressed","true"); mic.setAttribute("aria-label","Stop voice input");
-    icon.textContent="stop"; lang.disabled=true;
-    status.textContent="Listening…";
-    current.onresult=(e)=>{
-      if (recognition!==current) return;
-      const parts=Array.from(e.results).map(r=>r[0].transcript).join(" ");
-      field.value=(original ? original+" " : "")+parts;
-      field.value=field.value.slice(0,2000);
-      status.textContent="Review your transcript before sending.";
+    glyph.textContent="stop"; notify("Requesting microphone access…");
+    r.onstart=()=>{if(active===a&&!a.stopping)notify("Listening… Speak now.");};
+    r.onresult=(e)=>{
+      if(active!==a)return;
+      const parts=Array.from(e.results).map(item=>item[0].transcript).join(" ").trim();
+      if(!parts)return;
+      a.hasText=true;
+      field.value=((a.original.trimEnd()?a.original.trimEnd()+" ":"")+parts).slice(0,field.maxLength>0?field.maxLength:2000);
+      if(!a.stopping)notify("Listening… Transcript updates live.");
     };
-    current.onerror=()=>{status.textContent="Voice input unavailable. You can still type your request.";};
-    current.onend=()=>{
-      if (recognition!==current) return;
-      recognition=null; mic.setAttribute("aria-pressed","false"); mic.setAttribute("aria-label","Start voice input");
-      icon.textContent="mic"; lang.disabled=false;
-      if(status.textContent==="Listening…") status.textContent="No speech detected. Try again or type.";
+    r.onerror=(e)=>{
+      if(active!==a)return;
+      const messages={
+        "not-allowed":"Microphone permission denied. Allow it in browser settings and try again.",
+        "service-not-allowed":"Speech service is blocked in this browser. Try Chrome or type.",
+        "audio-capture":"No microphone detected. Connect a microphone and try again.",
+        "network":"Speech service network error. Check your connection or type.",
+        "no-speech":"No speech detected. Try speaking closer to the microphone.",
+        "language-not-supported":"Selected speech language is unavailable. Try another.",
+        "aborted":"Recording stopped."
+      };
+      finish(a,(messages[e.error]||"Speech recognition failed. Try again.")+(a.hasText?" Review the partial draft before sending.":""));
+      try{r.abort();}catch{}
     };
-    try { current.start(); } catch { current.onend(); status.textContent="Voice input could not start."; }
+    r.onend=()=>finish(a,a.hasText?"Review your transcript, then press Send.":"No speech detected. Try again.");
+    a.timer=setTimeout(()=>stop(a),45000);
+    try{r.start();}catch{finish(a,"Microphone could not start. Check permissions or try typing.");}
   };
-  composer.addEventListener("submit", (e)=>{
-    if(recognition){e.preventDefault(); e.stopImmediatePropagation(); recognition.stop();
-      status.textContent="Review the transcript, then press Send.";}
+  composer.addEventListener("submit",e=>{
+    if(active){e.preventDefault();e.stopImmediatePropagation();stop(active);}
   },true);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)discard();});
+  window.addEventListener("pagehide",discard);
 })();

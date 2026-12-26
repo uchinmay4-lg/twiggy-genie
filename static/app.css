@@ -834,3 +834,71 @@ button:focus-visible,a:focus-visible {outline:2px solid #ffbf69;outline-offset:3
 .tg-chat-table th,.tg-chat-table td {padding:12px;vertical-align:top;border-bottom:1px solid var(--line);min-width:80px}
 .tg-chat-table th {color:var(--gold);background:#ffbf690a}
 .tg-chat-table tr:last-child td {border-bottom:0}
+
+/* Voice recording feedback */
+.tg-voice-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tg-voice-feedback[hidden]{display:none}
+.tg-voice-cancel{flex:none;border:1px solid var(--line,#333);background:transparent;color:#ffbf69;border-radius:7px;padding:5px 8px;font-size:12px;cursor:pointer}
+.tg-voice-cancel[hidden]{display:none}
+#composer .tg-mic[aria-pressed="true"]{box-shadow:0 0 0 4px #ffbf691c;animation:tg-mic-pulse 1.5s ease-in-out infinite}
+@keyframes tg-mic-pulse{50%{box-shadow:0 0 0 7px #ffbf6908}}
+@media(prefers-reduced-motion:reduce){#composer .tg-mic[aria-pressed="true"]{animation:none}}
+
+#categories .tg-count{display:block;font-size:12px;color:#bab7b2;margin-top:5px}
+#categories .category[aria-pressed=true] .tg-count,.tg-none small{color:#ffbf69}
+#categories .category[aria-pressed=true] img{outline:2px solid #ffbf69;outline-offset:2px}
+.tg-none{padding:clamp(16px,4vw,36px);background:linear-gradient(120deg,#282119,#1c1c1e 65%);border:1px solid #483c2e;border-radius:20px;overflow-wrap:anywhere}
+.tg-none small{letter-spacing:.13em;font-size:11px}
+.tg-none h2{margin:12px 0;font-size:clamp(22px,3vw,32px)}
+.tg-none p{color:#cbc6bf}
+.tg-picks{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.tg-picks button{color:#ffbf69;border:1px solid #805f35;border-radius:24px;padding:10px 16px;min-height:44px;background:#211d18}
+.tg-picks button:is(:hover,:focus-visible){background:#ffbf69;color:#211d18}
+
+.tg-explore-budget{display:flex;align-items:center;gap:18px;padding:16px;margin:16px 0;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+.tg-explore-budget[hidden]{display:none}
+.tg-explore-budget>div{flex:1;min-width:0}
+.tg-budget-label{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;font-size:13px;margin-bottom:10px}
+.tg-budget-label strong:last-child{margin-left:auto;color:var(--gold)}
+.tg-explore-budget progress{display:block;width:100%;height:7px;accent-color:#ffbf69}
+.tg-explore-budget button{flex-shrink:0;min-height:40px}
+.tg-explore-sort{display:flex;align-items:center;gap:10px;margin:12px 0 16px;flex-wrap:wrap}
+.tg-explore-sort strong{color:var(--gold);margin-right:auto;font-size:14px}
+.tg-explore-sort label{font-size:13px}
+.tg-explore-sort select{max-width:100%;width:auto;background:var(--panel);color:#f5f3ef;border:1px solid var(--line);padding:10px 14px;border-radius:10px}
+#results .tg-explore-meta{display:block;margin-top:5px;color:var(--gold)}
+@media(max-width:640px){.tg-explore-budget{flex-wrap:wrap}.tg-explore-budget>div{flex-basis:100%}.tg-explore-budget button{width:100%}}
+
+/* Twiggy live effects */
+#discover .hero{position:relative;isolation:isolate;overflow:hidden}
+#discover .hero::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 86% 18%,#ffbf6922,transparent 55%)}
+.tg-motion-live .mini-mark{color:#ffbf69;display:inline-block;text-shadow:0 0 12px #ffbf69aa}
+#mode.tg-motion-active{color:#ffbf69}
+.tg-loading-text{color:var(--quiet,#a1a1aa);font-size:13px}
+.tg-motion-skeleton .card{gap:14px;pointer-events:none}
+.tg-skel{border-radius:8px;background:#ffffff0b}
+.tg-skel-photo{width:100%;aspect-ratio:1.65;border-radius:12px}
+.tg-skel-title{height:18px;width:68%}
+.tg-skel-text{height:12px;width:50%}
+.tg-skel-footer{height:36px;width:100%;margin-top:10px}
+@keyframes tg-motion-glow{0%{opacity:.25}100%{opacity:1}}
+@keyframes tg-motion-pulse{50%{opacity:.6;text-shadow:0 0 20px #ffbf69}}
+@keyframes tg-motion-shimmer{to{background-position:-160% 0}}
+@keyframes tg-motion-enter{from{opacity:0;translate:0 9px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference){
+  #discover .hero::after{animation:tg-motion-glow 1s ease-out}
+  .tg-motion-live .mini-mark{animation:tg-motion-pulse 1.3s ease-in-out infinite}
+  .tg-motion-skeleton .tg-skel{background:linear-gradient(100deg,#ffffff0b 35%,#ffffff17 50%,#ffffff0b 65%);background-size:230% 100%;animation:tg-motion-shimmer 1.3s linear infinite}
+  #results .cards:not(.tg-motion-skeleton) .card,#messages .cards .card{animation:tg-motion-enter .3s cubic-bezier(.2,.8,.2,1) backwards}
+  #results .cards .card:nth-child(3n+2),#messages .cards .card:nth-child(3n+2){animation-delay:55ms}
+  #results .cards .card:nth-child(3n),#messages .cards .card:nth-child(3n){animation-delay:100ms}
+  @media(hover:hover) and (pointer:fine){
+    #categories .category img{transition:scale .25s ease,filter .25s ease}
+    #categories .category:hover img{scale:1.035;filter:brightness(1.08)}
+    #results .card img{transition:scale .3s ease}
+    #results .card:hover img{scale:1.025}
+  }
+}
+@media(prefers-reduced-motion:reduce){
+  .tg-motion-live .mini-mark,.tg-motion-skeleton .tg-skel,#discover .hero::after{animation:none}
+}
