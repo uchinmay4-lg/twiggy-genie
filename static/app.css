@@ -884,12 +884,12 @@ button:focus-visible,a:focus-visible {outline:2px solid #ffbf69;outline-offset:3
 @keyframes tg-motion-glow{0%{opacity:.25}100%{opacity:1}}
 @keyframes tg-motion-pulse{50%{opacity:.6;text-shadow:0 0 20px #ffbf69}}
 @keyframes tg-motion-shimmer{to{background-position:-160% 0}}
-@keyframes tg-motion-enter{from{opacity:0;translate:0 9px}to{opacity:1;translate:0 0}}
+@keyframes tg-motion-enter{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:no-preference){
   #discover .hero::after{animation:tg-motion-glow 1s ease-out}
   .tg-motion-live .mini-mark{animation:tg-motion-pulse 1.3s ease-in-out infinite}
   .tg-motion-skeleton .tg-skel{background:linear-gradient(100deg,#ffffff0b 35%,#ffffff17 50%,#ffffff0b 65%);background-size:230% 100%;animation:tg-motion-shimmer 1.3s linear infinite}
-  #results .cards:not(.tg-motion-skeleton) .card,#messages .cards .card{animation:tg-motion-enter .3s cubic-bezier(.2,.8,.2,1) backwards}
+  #results .cards:not(.tg-motion-skeleton) .card,#messages .cards .card{animation:tg-motion-enter .42s cubic-bezier(.2,.8,.2,1) backwards}
   #results .cards .card:nth-child(3n+2),#messages .cards .card:nth-child(3n+2){animation-delay:55ms}
   #results .cards .card:nth-child(3n),#messages .cards .card:nth-child(3n){animation-delay:100ms}
   @media(hover:hover) and (pointer:fine){
@@ -901,4 +901,32 @@ button:focus-visible,a:focus-visible {outline:2px solid #ffbf69;outline-offset:3
 }
 @media(prefers-reduced-motion:reduce){
   .tg-motion-live .mini-mark,.tg-motion-skeleton .tg-skel,#discover .hero::after{animation:none}
+}
+
+
+/* Action-driven interaction polish */
+.waiting{gap:12px;min-height:42px;color:var(--gold);font-size:14px}
+.tg-tool-pulse{display:inline-block;width:12px;height:12px;flex:none;border:2px solid #ffbf69;border-radius:50%;box-shadow:0 0 0 5px #ffbf6915}
+.waiting[data-state="done"] .tg-tool-pulse{background:#ffbf69}
+.waiting[data-state="blocked"]{color:#ffb4ab}
+.waiting[data-state="blocked"] .tg-tool-pulse{border-color:#ffb4ab;box-shadow:none}
+.tg-listening-wave{display:inline-flex;align-items:center;justify-content:center;gap:3px;width:32px;height:24px;flex:none}
+.tg-listening-wave[hidden]{display:none}
+.tg-listening-wave i{width:3px;height:19px;border-radius:3px;background:var(--gold);transform:scaleY(.45)}
+.tg-listening-wave i:nth-child(2n){transform:scaleY(.7)}
+.tg-voice-status{flex:1;min-width:0}
+#composer .tg-mic[aria-pressed="true"]:not([data-listening="true"]){animation:none;box-shadow:none}
+#tg-cart-success{margin:0 0 10px;padding:12px;border:1px solid #ffbf6966;border-radius:12px;background:#ffbf6912;color:#ffdfae;font-weight:600;overflow-wrap:anywhere}
+.dish-bottom button.tg-add-success{background:#ffdfae;color:#2b1d0c}
+@keyframes tg-action-pulse{50%{box-shadow:0 0 0 9px #ffbf6900}}
+@keyframes tg-wave{50%{transform:scaleY(1)}}
+@keyframes tg-add-pop{0%{opacity:.35;transform:translateY(-5px)}100%{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){
+  .tg-motion-live .waiting[data-state="working"] .tg-tool-pulse{animation:tg-action-pulse 1.15s ease-out infinite}
+  .tg-listening-wave:not([hidden]) i{animation:tg-wave .7s ease-in-out infinite}
+  .tg-listening-wave i:nth-child(2){animation-delay:.12s}
+  .tg-listening-wave i:nth-child(3){animation-delay:.24s}
+  .tg-listening-wave i:nth-child(4){animation-delay:.36s}
+  .tg-listening-wave i:nth-child(5){animation-delay:.48s}
+  #tg-cart-success,.tg-add-success{animation:tg-add-pop .26s ease-out}
 }

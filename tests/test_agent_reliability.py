@@ -58,6 +58,51 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(state["choices"][0]["quantity"],2)
             self.assertNotIn("Pani Puri",reply)
 
+    async def test_filling_meal_prefers_main_over_snack(self):
+        snack=dict(DISH,id="D1",name="Pani Puri",price=92,prep_minutes=8)
+        main=dict(DISH,id="D2",name="Veg Dum Biryani",price=228,prep_minutes=18)
+        hit=dict(id="R1",name="Cafe",city="Bengaluru",rating=4,cuisine="Indian",
+                 eta_minutes=20,matching_dishes=[snack,main])
+        events,reply,_,calls,_=await self.run_turn(
+            "Suggest a filling vegetarian meal for the evening. Just suggest options.",
+            [model_call("search_restaurants"),model_text("Try a snack.")],
+            {"search_restaurants":[hit]})
+        card=next(e for e in events if e["type"]=="recommendations")["cards"][0]["dish"]
+        self.assertEqual((card["id"],card["eta_minutes"]),("D2",30))
+        self.assertNotIn("Pani Puri",reply)
+        self.assertEqual(calls,["search_restaurants"])
+
+    async def test_named_dish_not_overridden(self):
+        snack=dict(DISH,id="D1",name="Pani Puri",price=92)
+        hit=dict(id="R1",name="Cafe",city="Bengaluru",rating=4,cuisine="Indian",
+                 eta_minutes=20,matching_dishes=[snack])
+        _,reply,_,_,_=await self.run_turn(
+            "Can Pani Puri be a filling evening meal? Just suggest options.",
+            [model_call("search_restaurants",{"query":"Pani Puri"}),model_text("Here.")],
+            {"search_restaurants":[hit]})
+        self.assertIn("Pani Puri",reply)
+
+    async def test_recommend_only_rejects_false_checkout_claim(self):
+        _,reply,state,calls,_=await self.run_turn(
+            "Only recommend, do not add to my cart.",
+            [model_call("add_to_cart"),model_text("Your order has been placed.")],{})
+        self.assertEqual(calls,[])
+        self.assertIsNone(state["pending"])
+        self.assertIn("not changed your cart",reply)
+        self.assertNotIn("Your order has been placed",reply)
+
+    async def test_recommend_only_blocks_model_cart_mutations(self):
+        hit=dict(id="R1",name="Cafe",city="Bengaluru",rating=4,cuisine="Indian",
+                 eta_minutes=20,matching_dishes=[DISH])
+        _,reply,state,calls,_=await self.run_turn(
+            "Suggest a dish, do not add anything.",
+            [model_call("search_restaurants"),model_call("add_to_cart",{"dish_id":DISH["id"]}),
+             model_call("preview_order"),model_text("Added and ready.")],
+            {"search_restaurants":[hit]})
+        self.assertEqual(calls,["search_restaurants"])
+        self.assertIsNone(state["pending"])
+        self.assertIn("Nothing has been added",reply)
+
     async def test_search_cards_override_false_allergy_prose(self):
         hit=dict(id="R1",name="Cafe",city="Delhi",rating=4,cuisine="Indian",eta_minutes=28,
                  matching_dishes=[dict(DISH,allergens=["gluten","dairy"])])
@@ -489,3 +534,129 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         hit=dict(restaurant,min_price=272,eta_minutes=20,matching_dishes=[DISH])
         self.assertNotIn(marker,json.dumps(a.compact_tool_result("search_restaurants",[hit])))
         self.assertNotIn(marker,a.group_reply([hit],1,"example cafe",500))
+
+
+class FilterTest(unittest.IsolatedAsyncioTestCase):
+    run_turn=AgentTests.run_turn
+    async def test_omit(self):
+        h=dict(id="R1",name="Cafe",city="Hyderabad",rating=4,cuisine="Indian",eta_minutes=20,matching_dishes=[dict(DISH,name="Paneer Biryani"),DISH])
+        _,r,s,_,_=await self.run_turn("I am craving something spicy but no paneer",[],{"search_restaurants":[h]})
+        self.assertNotIn("Paneer Biryani",r)
+        self.assertIn("Dosa",r)
+        _,r,s,_,_=await self.run_turn("Show me something cheaper",[],{"search_restaurants":[h]},s)
+        self.assertIn("no cheaper",r)
+
+class Various(unittest.IsolatedAsyncioTestCase):
+    run_turn=AgentTests.run_turn
+    async def test_various(self):
+        for phrase in ["I'd love something without paneer or rice","suggest a meal, skip paneer and rice","Find me dinner, no paneer, rice","show options but avoid paneer and rice"]:
+            hit=dict(id="R1",name="Cafe",city="Hyderabad",rating=4,cuisine="Indian",eta_minutes=20,matching_dishes=[dict(DISH,name="Paneer Biryani",prep_minutes=5),dict(DISH,name="Jeera Rice"),dict(DISH,name="Chole Bhature")])
+            _,r,s,_,_=await self.run_turn(phrase,[model_call("search_restaurants"),model_text("Try paneer")],{"search_restaurants":[hit]})
+            self.assertIn("Chole",r)
+            self.assertIn("27 min",r)
+            self.assertNotIn("Paneer",r)
+            self.assertNotIn("Rice",r)
+
+    async def test_hyd(self):
+        hit=dict(id="R1",name="Cafe",city="Hyderabad",rating=4,cuisine="Indian",eta_minutes=20,matching_dishes=[dict(DISH,name="Paneer Biryani"),dict(DISH,name="Veg Dum Biryani"),DISH])
+        for prompt in ["omething spicy without paneer or rice","Something spicy without paneer or rice","Something spicy without rice or paneer"]:
+            _,r,s,calls,_=await self.run_turn(prompt,[],{"search_restaurants":[hit]})
+            self.assertEqual(calls,["search_restaurants"])
+            self.assertFalse(s["choices"])
+            self.assertNotIn("Biryani",r)
+            self.assertNotIn("Dosa",r)
+
+    async def test_full_catalog(self):
+        from pathlib import Path
+        data=json.loads(Path("data/official.json").read_text())
+        cities={r["city"] for r in data["restaurants"]}
+        for city in cities:
+            ids={r["id"] for r in data["restaurants"] if r["city"]==city}
+            ds=[x for x in data["dishes"] if x["restaurant_id"] in ids]
+            with patch.object(a.d,"DISH_NAMES",{x["name"].lower() for x in data["dishes"]},create=True):
+                for omit,terms in [("rice or paneer","rice paneer biryani idli dosa bhel khichdi thali"),("seafood","fish prawn crab"),("potato","aloo pav dabeli dosa")]:
+                    bad=[dict(x,spice="hot") for x in ds if any(w in x["name"].lower() for w in terms.split())]
+                    if not bad: continue
+                    hit=dict(id="R1",name="Cafe",city=city,rating=4,cuisine="Indian",eta_minutes=40,matching_dishes=bad)
+                    _,r,s,calls,_=await self.run_turn("something spicy without "+omit,[],{"search_restaurants":[hit]})
+                    self.assertEqual(calls,["search_restaurants"])
+                    self.assertFalse(s["choices"],(city,omit))
+
+class LanguageChecks(unittest.IsolatedAsyncioTestCase):
+    run_turn=AgentTests.run_turn
+
+    async def test_search_languages(self):
+        for text in ["Show me veg biryani under ₹300","मुझे ३०० रुपये से कम में वेज बिरयानी दिखाओ","ನನಗೆ ೩೦೦ ರೂಪಾಯಿಗಿಂತ ಕಡಿಮೆ ವೆಜ್ ಬಿರಿಯಾನಿ ತೋರಿಸಿ","mujhe veg biryani 300 ke andar dikhao"]:
+            h=dict(id="R1",name="Cafe",city="Hyderabad",rating=4,cuisine="Indian",eta_minutes=20,matching_dishes=[dict(DISH,name="Fruit Custard"),dict(DISH,name="Paneer Biryani",price=350),dict(DISH,name="Veg Dum Biryani",price=228)])
+            with self.subTest(text=text),patch.object(a.d,"DISH_NAMES",{"veg dum biryani"},create=True):
+                _,r,s,c,n=await self.run_turn(text,[],{"search_restaurants":[h],"view_cart":{"budget":500,"items":[]},"restrict_order":{"max_total":299}})
+                self.assertIn("Veg Dum Biryani",r)
+                self.assertNotIn("Custard",r)
+                self.assertNotIn("Paneer",r)
+                self.assertEqual(c,["view_cart","restrict_order","search_restaurants"])
+                self.assertEqual(n,0)
+
+    async def test_multilingual_avoid(self):
+        for text in ["something spicy without paneer or rice","पनीर और चावल नहीं कुछ तीखा दिखाओ","ಪನೀರ್ ಅಥವಾ ಅಕ್ಕಿ ಬೇಡ ಖಾರವಾದ ಆಹಾರ ತೋರಿಸಿ"]:
+            h=dict(id="R1",name="Cafe",city="Hyderabad",rating=4,cuisine="Indian",eta_minutes=20,matching_dishes=[dict(DISH,name="Paneer Tikka"),dict(DISH,name="Veg Dum Biryani"),dict(DISH,name="Chole Bhature")])
+            with self.subTest(text=text):
+                _,r,s,c,n=await self.run_turn(text,[],{"search_restaurants":[h]})
+                self.assertEqual(c,["search_restaurants"])
+                self.assertIn("Chole",r)
+                self.assertNotIn("Biryani",r)
+                self.assertNotIn("Tikka",r)
+
+    def test_catalogue_scripts(self):
+        from app.language_search import parse,LEX
+        from pathlib import Path
+        import re
+        data=json.loads(Path("data/official.json").read_text())
+        names={x["name"].lower().split(" (")[0] for x in data["dishes"]}
+        with patch.object(a.d,"DISH_NAMES",names,create=True):
+            for pattern in ("[ऀ-ॿ]","[ಅ-೿]","[a-z]"):
+                aliases={line.split()[0]:next((v for v in line.split() if re.search(pattern,v)),None) for line in LEX.strip().splitlines()}
+                for name in names:
+                    prompt=" ".join(aliases[w] for w in name.split())
+                    with self.subTest(prompt=prompt):
+                        plan=parse(prompt)[1]
+                        self.assertIsInstance(plan,tuple)
+                        self.assertEqual(plan[0]["query"],name.removeprefix("veg "))
+
+    def test_composed_language_requests(self):
+        from app.language_search import parse,LEX
+        from pathlib import Path
+        import re
+        data=json.loads(Path("data/official.json").read_text())
+        names={x["name"].lower().split(" (")[0] for x in data["dishes"]}
+        patterns=[
+          ("[a-z]",["Hey Genie, could you find me {} under ₹300 within 20 minutes?", "I'm looking for {} under three hundred rupees within twenty minutes","Please show {} under 300 and within 20 min"]),
+          ("[ऀ-ॿ]",["मुझे ३०० रुपये से कम में {} २० मिनट में दिखाओ","तीन सौ रुपये से कम में {} बीस मिनट में चाहिए","कृपया {} under 300 within 20 min दिखाइए"]),
+          ("[ಅ-೿]",["ನನಗೆ ೩೦೦ ರೂಪಾಯಿಗಿಂತ ಕಡಿಮೆ {} ೨೦ ನಿಮಿಷಗಳಲ್ಲಿ ಬೇಕು","ದಯವಿಟ್ಟು {} under 300 within 20 minutes ತೋರಿಸಿ","ಮೂರು ನೂರು ರೂಪಾಯಿಗಿಂತ ಕಡಿಮೆ {} ಇಪ್ಪತ್ತು ನಿಮಿಷಗಳಲ್ಲಿ ಬೇಕು"])]
+        with patch.object(a.d,"DISH_NAMES",names,create=True):
+            for pattern,templates in patterns:
+                aliases={line.split()[0]:next((v for v in line.split() if re.search(pattern,v)),None) for line in LEX.strip().splitlines()}
+                for name in sorted(names):
+                    for template in templates:
+                        msg=template.format(" ".join(aliases[w] for w in name.split()))
+                        plan=parse(msg)[1]
+                        self.assertIsInstance(plan,tuple,msg)
+                        args=plan[0]
+                        self.assertEqual((args['query'],args['max_price'],args['max_eta']),(name.removeprefix('veg '),299,20),msg)
+
+    async def test_decoys(self):
+        from pathlib import Path
+        data=json.loads(Path("data/official.json").read_text())
+        cities={r["city"] for r in data["restaurants"]}
+        with patch.object(a.d,"DISH_NAMES",{"veg dum biryani"},create=True):
+            for city in cities:
+                for msg in ["Find biryani under 300 within 20 minutes","बिरयानी 300 रुपये से कम 20 मिनट में चाहिए","೩೦೦ ರೂಪಾಯಿಗಿಂತ ಕಡಿಮೆ ಬಿರಿಯಾನಿ ೨೦ ನಿಮಿಷಗಳಲ್ಲಿ ತೋರಿಸಿ"]:
+                    wrong=[dict(DISH,name="Fruit Custard",prep_minutes=10),dict(DISH,name="Veg Dum Biryani",price=300,prep_minutes=10),dict(DISH,name="Veg Dum Biryani",price=180,prep_minutes=11)]
+                    for ok in [False,True]:
+                        items=wrong+([dict(DISH,name="Veg Dum Biryani",price=299,prep_minutes=10)] if ok else [])
+                        hit=dict(id="R1",name="Biryani Express",city=city,rating=4,cuisine="Indian",eta_minutes=20,matching_dishes=items)
+                        _,r,s,c,n=await self.run_turn(msg,[],{"search_restaurants":[hit],"view_cart":{"budget":500,"items":[]},"restrict_order":{"max_total":299,"max_eta":20}})
+                        self.assertEqual(c,["view_cart","restrict_order","search_restaurants"])
+                        self.assertEqual(bool(s["choices"]),ok)
+                        self.assertEqual("₹299" in r,ok)
+                        for text in ("Custard","₹300","₹180"):
+                            self.assertNotIn(text,r)

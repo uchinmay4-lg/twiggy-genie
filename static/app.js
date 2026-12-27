@@ -323,16 +323,19 @@ function renderCart(c) {
   controls();
 }
 async function editCart(id, quantity) {
-  if (isBusy || isMutating) return;
+  if (isBusy || isMutating) return false;
   isMutating = true;
   controls();
   $("#cartmsg").textContent = "";
+  $("#tg-cart-success")?.remove();
   try {
     cartData = await api("/api/cart", "PUT", { dish_id: id, quantity });
     retirePreview("Cart updated. Review again.");
     renderCart(cartData);
+    return true;
   } catch (e) {
     $("#cartmsg").textContent = e.message;
+    return false;
   } finally {
     isMutating = false;
     controls();
@@ -523,6 +526,7 @@ function renderMarkdown(node, text) {
   }
 }
 const toolNames = {
+  get_profile: "Checking preferences",
   search_restaurants: "Searching restaurants",
   get_menu: "Checking menu",
   restrict_order: "Applying your preferences",
@@ -582,10 +586,11 @@ function newTurn(msg) {
   wrap.append(trace);
   const assistant = el("div", undefined, "bubble assistant"),
     waiting = el("div", undefined, "waiting");
-  waiting.append(
-    el("span", undefined, "spinner"),
-    el("span", "Finding the best options for you…"),
-  );
+  waiting.setAttribute("role","status");
+  waiting.setAttribute("aria-live","polite");
+  const pulse=el("span",undefined,"tg-tool-pulse");
+  pulse.setAttribute("aria-hidden","true");
+  waiting.append(pulse,el("span","Working on your request…","tg-tool-label"));
   assistant.append(waiting);
   wrap.append(assistant);
   $("#messages").append(wrap);
@@ -670,11 +675,14 @@ function makePreview(v, turn) {
   controls();
 }
 
-function tgMotionLabel(t,label) {
+function tgMotionLabel(t,label,state="working") {
   t.tgMotionLabel = label;
-  const waiting = t.assistant.querySelector(".waiting span:last-child");
-  if (waiting && waiting.textContent !== label)
-    waiting.textContent = label;
+  const waiting = t.assistant.querySelector(".waiting");
+  if (waiting) {
+    waiting.dataset.state=state;
+    const text=waiting.querySelector(".tg-tool-label");
+    if(text && text.textContent!==label) text.textContent=label;
+  }
   const metrics = $("#metrics");
   if (metrics.textContent !== label)
     metrics.textContent = label;
@@ -684,7 +692,7 @@ function tgMotionEvent(t,v) {
   if (v.type === "tool_start") {
     tgMotionLabel(t,(toolNames[v.name] || "Running an agent tool")+"…");
   } else if (v.type === "tool") {
-    tgMotionLabel(t,v.ok ? "Agent action completed…" : "Agent action blocked…");
+    tgMotionLabel(t,(toolNames[v.name] || "Agent action") + (v.ok ? " · complete" : " · blocked"),v.ok ? "done" : "blocked");
   } else if (v.type === "delta" && v.text) {
     tgMotionLabel(t,"Genie is responding…");
   }
@@ -1172,6 +1180,21 @@ function compareDishes(cards) {
     el("small","Each total is for one option. Catalogue data cannot rule out cross-contact."),
     action("Back to dishes", () => detail.close(), "primary"));
 }
+function tgCartAdded(button,name,quantity) {
+  clearTimeout(button.tgSuccessTimer);
+  button.textContent="✓ Added";
+  button.classList.add("tg-add-success");
+  button.tgSuccessTimer=setTimeout(()=>{
+    button.textContent=quantity>1 ? "+ Add "+quantity : "+ Add";
+    button.classList.remove("tg-add-success");
+  },1500);
+  $("#tg-cart-success")?.remove();
+  const notice=el("div", "✓ Added "+quantity+" × "+name+" to your cart.", "tg-cart-success");
+  notice.id="tg-cart-success";
+  notice.setAttribute("role","status");
+  $("#items").before(notice);
+  setTimeout(()=>notice.remove(),3500);
+}
 function dishCard(r, d, quantity = 1) {
   const box = el("article", undefined, "card"),
     add = action(
@@ -1180,8 +1203,10 @@ function dishCard(r, d, quantity = 1) {
         if (isBusy || isMutating) return;
         const q =
           cartData?.items.find((l) => l.dish.id === d.id)?.quantity || 0;
-        await editCart(d.id, q + quantity);
+        const updated=await editCart(d.id,q+quantity);
         openDrawer();
+        if(updated && cartData?.items.find(l=>l.dish.id===d.id)?.quantity===q+quantity)
+          tgCartAdded(add,d.name,quantity);
       },
       "primary",
     );
@@ -1596,10 +1621,19 @@ function cancelAction(o) {
   const bar=el("div",undefined,"tg-voice-feedback"), status=el("small","","tg-voice-status");
   status.setAttribute("role","status"); status.setAttribute("aria-live","polite");
   const cancel=el("button","Cancel recording","tg-voice-cancel"); cancel.type="button"; cancel.hidden=true;
-  bar.hidden=true; bar.append(status,cancel); box.append(lang,mic);
+  const wave=el("span",undefined,"tg-listening-wave");
+  wave.setAttribute("aria-hidden","true");
+  wave.hidden=true;
+  for(let i=0;i<5;i++) wave.append(el("i"));
+  bar.hidden=true; bar.append(wave,status,cancel); box.append(lang,mic);
   composer.insertBefore(box,$("#send")); composer.after(bar);
   let active=null;
-  const notify=(s)=>{status.textContent=s; bar.hidden=!s;};
+  const notify=(s)=>{
+    status.textContent=s; bar.hidden=!s;
+    const listening=s.startsWith("Listening…");
+    wave.hidden=!listening;
+    mic.setAttribute("data-listening",String(listening));
+  };
   function finish(a,message,discard=false) {
     if(active!==a)return;
     active=null; clearTimeout(a.timer); clearTimeout(a.stopTimer);

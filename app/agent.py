@@ -214,7 +214,7 @@ def lighter_options(hits):
                 break
     return recommendation_cards(ranked)
 
-def main_meal_options(hits):
+def main_meal_options(hits, fallback=True):
     # Name-based meal suitability, without fabricating ingredients or nutrition.
     mains=re.compile(r"\b(?:biryani|thali|khichdi|dosa|noodles|paratha|rice|curry|masala|makhani|chole|bhaji|bowl|manchurian|chicken|rogan|paneer)\b")
     ranked=[]
@@ -227,7 +227,7 @@ def main_meal_options(hits):
             if mains.search(d.norm(dish["name"])):
                 ranked.append(dict(hit,matching_dishes=[dish],eta_minutes=travel+dish["prep_minutes"]))
                 break
-    return recommendation_cards(ranked) or recommendation_cards(hits)
+    return recommendation_cards(ranked) or (recommendation_cards(hits) if fallback else [])
 
 def normalize_search_args(args):
     if not isinstance(args.get("query"),str):
@@ -300,6 +300,73 @@ def pending_review(result):
 async def chat(uid,token,message):
     async with LOCKS[uid]:
         state=d.state_get(uid)
+        from .language_search import parse
+        lang,intent=parse(message)
+        state.pop("hot_filter",None)
+        prev=state.pop("food_filters",None)
+        text=d.catalogue_term(message).replace("’","'").strip(" !?.")
+        follow=prev and re.fullmatch(r"(?:please )?(?:show me |find me |give me )?(?:something |anything )?(cheaper|less expensive|more|other|faster)(?: options| dishes)?",text)
+        if prev and isinstance(intent,str):
+            follow=re.match(r"(.*)",dict(cheap="cheaper",fast="faster",more="more")[intent])
+        plan=isinstance(intent,tuple)
+        if plan and not lang and (explicit_shellfish(text) or re.match(r"^(egg|milk|peanut|soy|almond|cashew) ",text) or budget_request(text)):
+            plan=False
+        tags={
+            "rice":"biryani pulao dosa idli bhel thali khichdi",
+            "potato":"aloo dosa dabeli pav",
+            "dairy":"paneer cheese milk butter cream custard rasmalai",
+            "cheese":"paneer",
+            "seafood":"fish crab prawn shrimp shellfish",
+            "meat":"chicken mutton beef pork rogan",
+            "nut":"peanut almond cashew",
+            "sweet":"custard rasmalai jamun brownie chikki",
+            "dessert":"custard rasmalai jamun brownie chikki",
+            "wheat":"gluten paratha bhature pav"
+        }
+        def words(v):
+            return set(re.findall(r"[a-z]+",d.catalogue_term(v)))
+        vocab=words(" ".join(getattr(d,"DISH_NAMES",()))) | set(tags) | words(
+            "paneer chicken egg fish mutton mushroom potato tofu rice dosa biryani noodle cheese onion garlic beef pork gluten peanut soy shellfish prawn")
+        vocab.add("chawal")
+        vocab-=words("veg large special regular combo dum")
+        food="(?:"+"|".join(map(re.escape,sorted(vocab,key=len,reverse=True)))+r")(?:es|s)?\b"
+        banned=set(prev["omit"]) if follow else set()
+        for part in re.findall(r"\b(?:no|without|avoid|except|skip|exclude|don't want|do not want|not a fan of|don't like|anything but)\s+(?:any )?("+food+r"(?:\s*(?:,|and|or|&)\s*(?:no )?"+food+r")*)",text):
+            for w in re.findall(food,part):
+                banned.add(next(x for x in (w,w[:-1],w[:-2]) if x in vocab))
+        for w in re.findall(r"\b("+food+r") (?:free|nahi|mat dena)\b",text):
+            banned.add(next(x for x in (w,w[:-1],w[:-2]) if x in vocab))
+        if "chawal" in banned:
+            banned.add("rice")
+        if plan:
+            banned.update(intent[1])
+        blocked=set(banned)
+        for w in banned:
+            blocked.update(tags.get(w,"").split())
+        blocked.update(w+"s" for w in list(blocked))
+        def suitable(x):
+            return not blocked.intersection(words(x["name"]+" "+" ".join(x.get("allergens",[]))))
+        search_args={}
+        def allowed_hits(rows,args):
+            kept=[]
+            for h in rows:
+                items=h.get("matching_dishes",[])
+                if not items:
+                    continue
+                offset=h["eta_minutes"]-min(x["prep_minutes"] for x in items)
+                term=args.get("query") if plan or follow else None
+                ds=[x for x in items if suitable(x)
+                    and (not term or " "+term+" " in " "+d.catalogue_term(x["name"])+" ")
+                    and (args.get("diet")!="veg" or x["diet"] in ("veg","jain"))
+                    and (not follow or x["id"] not in prev["ids"])
+                    and (not args.get("spice") or x["spice"]==args["spice"])
+                    and x["price"]<=(args.get("max_price") or float("inf"))
+                    and offset+x["prep_minutes"]<=(args.get("max_eta") or float("inf"))]
+                if ds:
+                    shift=min(x["prep_minutes"] for x in ds)-min(x["prep_minutes"] for x in items)
+                    kept.append(dict(h,matching_dishes=ds,eta_minutes=h["eta_minutes"]+shift,
+                                     min_price=min(x["price"] for x in ds)))
+            return sorted(kept,key=lambda h:h["eta_minutes"])
         original_message=message
         message,hinglish=flow.translate_common_hinglish(message)
         pending=state.get("pending")
@@ -322,9 +389,57 @@ async def chat(uid,token,message):
                     result=await session.call_tool(name,args or {})
                     data=unbox(content(result))
                     if result.isError: return {"error":data}
+                    if name=="search_restaurants" and (banned or plan or follow) and isinstance(data,list):
+                        search_args.clear()
+                        search_args.update(args or {})
+                        return allowed_hits(data,args or {})
                     return data
                 reply=""
-                if order_action:
+                local=plan or bool(follow)
+                if local:
+                    pending=None
+                    args=dict(prev["args"]) if follow else dict(intent[0],limit=50)
+                    key=None
+                    if follow and follow[1] not in ("more","other"):
+                        key="max_eta" if follow[1]=="faster" else "max_price"
+                        args[key]=prev[key]-1
+                    hits=[]
+                    permitted=True
+                    if plan and ("max_price" in args or "max_eta" in args):
+                        cart=await call("view_cart")
+                        permitted=isinstance(cart,dict) and cart.get("items")==[] and type(cart.get("budget")) is int
+                        yield event("tool",name="view_cart",ok=permitted)
+                        if permitted:
+                            args["max_price"]=min(args.get("max_price",cart["budget"]),cart["budget"])
+                            limits=dict(max_total=args["max_price"])
+                            if "max_eta" in args:
+                                limits["max_eta"]=args["max_eta"]
+                            result=await call("restrict_order",limits)
+                            permitted=isinstance(result,dict) and "error" not in result and all(
+                                type(result.get(k)) is int and 0<result[k]<=v for k,v in limits.items())
+                            yield event("tool",name="restrict_order",ok=permitted)
+                    if permitted and (not key or args[key]>0):
+                        hits=await call("search_restaurants",args)
+                        yield event("tool",name="search_restaurants",ok=isinstance(hits,list))
+                    cards=recommendation_cards(hits)
+                    if not permitted:
+                        reply=("Please review your cart and confirm the limits for the whole order.","कृपया कार्ट और पूरे ऑर्डर की सीमा जाँचें।","ಕಾರ್ಟ್ ಮತ್ತು ಒಟ್ಟು ಆರ್ಡರ್ ಮಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ.")[lang]
+                    elif not isinstance(hits,list):
+                        reply=("Search failed. Please retry.","खोज पूरी नहीं हुई। फिर कोशिश करें।","ಹುಡುಕಾಟ ವಿಫಲವಾಗಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.")[lang]
+                    elif not cards:
+                        reply=(("I found no cheaper matches." if key=="max_price" else SAFE_NO_MATCH),"इन शर्तों से मेल खाने वाला व्यंजन नहीं मिला।","ಈ ಷರತ್ತುಗಳಿಗೆ ಹೊಂದುವ ತಿನಿಸು ಸಿಗಲಿಲ್ಲ.")[lang]
+                    elif not lang:
+                        reply=grounded_options(cards)
+                    else:
+                        lines=[("प्रति सर्विंग विकल्प","ಪ್ರತಿ ಸರ್ವಿಂಗ್ ಆಯ್ಕೆಗಳು")[lang-1]]
+                        for c in cards:
+                            x=c["dish"]
+                            unit,label,empty=(("मिनट","एलर्जी कारक","सूची में नहीं"),("ನಿಮಿಷ","ಅಲರ್ಜಿಕಾರಕಗಳು","ಪಟ್ಟಿಯಲ್ಲಿ ಇಲ್ಲ"))[lang-1]
+                            listed=", ".join(x.get("allergens") or []) or empty
+                            lines.append(f"- **{x['name']}** · {c['name']} · ₹{x['price']} · ~{x['eta_minutes']} {unit} · {label} — {listed}")
+                        lines.append(("पूरी सामग्री और क्रॉस-कॉन्टैक्ट की पुष्टि नहीं है।","ಎಲ್ಲ ಪದಾರ್ಥಗಳ ಮತ್ತು ಅಡ್ಡ ಸಂಪರ್ಕದ ಮಾಹಿತಿ ದೃಢಪಟ್ಟಿಲ್ಲ.")[lang-1])
+                        reply="\n".join(lines)
+                elif order_action:
                     # An order lookup/cancellation supersedes any checkout preview. The
                     # model never receives a cancellation approval or gets to call cancel.
                     pending=None
@@ -495,6 +610,42 @@ async def chat(uid,token,message):
                         r"(?:[a-z]+ ){0,3}(?:rice|curry|noodles|sandwich|shake|soup|salad|toast|biryani|roll|chikki)(?: please)?",
                         query)
                     budget = budget_request(d.norm(message.rstrip("?.! "))) if first else None
+                    # Flexible discovery phrases
+                    spoken = d.catalogue_term(message.rstrip("?.! "))
+                    spoken = re.sub(r"\s+", " ", spoken).strip()
+                    spoken = re.sub(
+                        r"^(?:hey genie |genie |hey |please )+",
+                        "", spoken)
+                    spoken = re.sub(
+                        r"^(?:i am craving|i'm craving|i feel like|"
+                        r"i want to see|can i see|can you show me|"
+                        r"can you find me|could you suggest|"
+                        r"what about|do you have|mujhe|mere liye) ",
+                        "show me ", spoken)
+                    spoken = re.sub(
+                        r" (?:dikhao|dikhana|chahiye|please|options|"
+                        r"options please|near me)$", "", spoken)
+                    spoken = re.sub(
+                        r"^(?:show me|find me) (?:some|the|a) ",
+                        "show me ", spoken)
+                    spoken = re.sub(
+                        r"(\d+) (?:rs|rupees?) ke (?:andar|neeche)$",
+                        r"within \1", spoken)
+                    if d.is_dish_term(spoken):
+                        spoken = "show me " + spoken
+
+                    # Catalogue-based named dish discovery.
+                    match=re.fullmatch(
+                        r"(?:please )?(?:(?:find|show|suggest|recommend)(?: me)? )?"
+                        r"(?:some |a )?(?:(vegetarian|veg|jain|eggetarian) )?"
+                        r"([a-z ()]+?) (under|below|within|up to) ₹? *([1-9][0-9]{0,4})(?: rupees)?",
+                        spoken)
+                    if match and d.is_dish_term(match[2]):
+                        diet,name,bound,amount=match.groups()
+                        cap=int(amount)-int(bound in ("under","below"))
+                        if cap>0:
+                            filters={"diet":"veg" if diet=="vegetarian" else diet} if diet else {}
+                            budget=cap,filters,{"query":name}
                     if first and not budget:
                         budget = timed_meal(query)
                     light = light_meal(query) if first else None
@@ -515,6 +666,24 @@ async def chat(uid,token,message):
                             direct = True
                             reply = (f"Your allergy settings conflict with the requested shellfish ({conflict}). "
                                      "I won't add it. Would you like me to look for an alternative?")
+                    elif (dish_lookup := re.fullmatch(
+                            r"(?:please )?(?:show|find|suggest|recommend)(?: me)? "
+                            r"(?:(?:the|some|a) )?(?:(vegetarian|veg|jain|eggetarian) )?"
+                            r"([a-z ()]+?)(?: please)?", spoken)) and d.is_dish_term(dish_lookup[2]) and not ingredient and not conflict:
+                        direct = True
+                        diet, term = dish_lookup.groups()
+                        args = {"query":term,"limit":50}
+                        if diet:
+                            args["diet"]="veg" if diet=="vegetarian" else diet
+                        hits=await call("search_restaurants",args)
+                        yield event("tool",name="search_restaurants",ok=isinstance(hits,list))
+                        cards=recommendation_cards(hits)
+                        if not isinstance(hits,list):
+                            reply="Catalogue search failed. Please try again."
+                        elif cards:
+                            reply=grounded_options(cards)
+                        else:
+                            reply=f"No matching {term} dishes are available with your current location and filters. Would you like to try another dish?"
                     elif light:
                         direct = True
                         cart = await call("view_cart")
@@ -670,14 +839,20 @@ async def chat(uid,token,message):
                             forbidden.update(CART_WRITES | {"preview_order"})
                         else:
                             group=None
+                        # Explicit recommendation-only requests must not mutate the cart.
+                        read_only=bool(re.search(r"\b(?:just suggest|only recommend|only suggest|do not add anything|dont add anything|do not add to (?:my |the )?cart|dont add to (?:my |the )?cart|do not order|dont order)\b",plain(message)))
+                        if lang and not re.search(r"जोड़|डाल|ಸೇರಿಸ|ಹಾಕಿ|\badd\b",message,re.I) or re.search(r"मत|नहीं|ಬೇಡ|ಬೇಡಿ",message):
+                            read_only=True
+                        if read_only:
+                            forbidden.update(CART_WRITES | {"preview_order"})
                         tools=[{"type":"function","function":{"name":t.name,"description":t.description or "","parameters":compact_schema(t.inputSchema)}} for t in available if t.name not in forbidden]
-                        # Send only previous natural-language turns, never raw secret confirmation IDs.
-                        messages=[{"role":"system","content":SYSTEM}]+state.get("messages",[])[-12:]+[{"role":"user","content":message}]
+                        messages=[{"role":"system","content":SYSTEM+(" Respond in Kannada." if lang==2 else " Respond in Hindi." if lang==1 else "")}]+state.get("messages",[])[-12:]+[{"role":"user","content":message}]
                         async with httpx.AsyncClient(timeout=60) as client:
                             retried_rate_limit = False
                             last_cart = None
                             write_failed = False
                             restriction_failed = False
+                            blocked_read_only_write = False
                             search_completed = False
                             search_matches = []
                             for _ in range(10):
@@ -732,6 +907,8 @@ async def chat(uid,token,message):
                                         yield event("tool",name=name,ok=False)
                                     else:
                                         if name not in {x["function"]["name"] for x in tools}:
+                                            if read_only and name in CART_WRITES | {"preview_order","place_order","confirm_large_order","cancel_order"}:
+                                                blocked_read_only_write=True
                                             result={"error":"Forbidden or unknown tool."}
                                         elif (restriction_failed and name in CART_WRITES|{"preview_order"}) or (write_failed and name=="preview_order"):
                                             result={"error":"A requested restriction or cart edit failed. Ask the user how to proceed before previewing."}
@@ -753,7 +930,12 @@ async def chat(uid,token,message):
                                                 if isinstance(result,list):
                                                     search_completed=True
                                                     # A narrower search supersedes previous matches, including on an empty result.
-                                                    cards = recommendation_cards(result)
+                                                    broad_meal=(not args.get("query") and
+                                                        re.search(r"\b(?:filling|hearty)\b",query) and
+                                                        re.search(r"\b(?:meal|dinner|lunch|evening)\b",query) and
+                                                        not re.search(r"\b(?:snacks?|desserts?)\b",query))
+                                                    cards = (main_meal_options(result, fallback=False)
+                                                             if broad_meal and not group else recommendation_cards(result))
                                                     if group:
                                                         n=flow.NUMBERS.get(group[1]) or int(group[1])
                                                         cart=await call("view_cart")
@@ -814,9 +996,13 @@ async def chat(uid,token,message):
                                                   f"{cheapest['name']} costs the least among these options (₹{cheapest['price']}); "
                                                   f"{fastest['name']} has the shortest estimated delivery ({fastest['eta_minutes']} min). "
                                                   "Taste and comfort are subjective.")
+                                    if read_only and not group:
+                                        reply += "\nNothing has been added to your cart."
                                 elif search_completed and not search_matches and last_cart is None and not write_failed and not restriction_failed:
                                     reply=SAFE_NO_MATCH
                                     cards=[]
+                                elif blocked_read_only_write:
+                                    reply="I have not changed your cart or placed an order. Which dish or cuisine would you like me to recommend?"
                                 elif unsafe_allergy_suggestion(reply) or (english_request(message) and unexpected_script(reply)):
                                     if last_cart is not None:
                                         reply=cart_summary(last_cart)+" No order has been placed. Please review the cart."
@@ -868,7 +1054,15 @@ async def chat(uid,token,message):
                                 reply="Search failed."
                         else: reply="Demo mode: type search, add DISH_ID, cart, or preview. Configure an LLM for natural-language ordering."
                 if not reply: reply="Please try again."
-                if hinglish:
+                if (local or banned) and cards and not pending:
+                    if banned and not lang: reply+="\nI checked names, listed allergens and common ingredients. Recipes are unverified."
+                    if search_args and all(c.get("quantity",1)==1 for c in cards):
+                        dishes=[c["dish"] for c in cards]
+                        state["food_filters"]=dict(args=search_args,omit=sorted(banned),
+                            max_price=min(x["price"] for x in dishes),
+                            max_eta=min(x["eta_minutes"] for x in dishes),
+                            ids=(prev["ids"] if follow else [])+[x["id"] for x in dishes])
+                if hinglish and not local:
                     reply="Aapki request samajh gayi.\n\n"+reply
                 # Authoritative confirmation preview: the language model cannot suppress it.
                 if cards and not pending:

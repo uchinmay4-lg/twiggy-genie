@@ -141,6 +141,9 @@ def load_catalog():
     if any(d.restaurant_id not in RESTAURANTS for d in dishes): raise ValueError("Unknown restaurant FK")
     DISHES_BY_RESTAURANT={rid:[] for rid in RESTAURANTS}
     for dish in dishes: DISHES_BY_RESTAURANT[dish.restaurant_id].append(dish)
+    global DISH_NAMES
+    DISH_NAMES={catalogue_term(x.name) for x in dishes}
+
 
 def digest(token): return hashlib.sha256(token.encode()).hexdigest()
 def new_token(db, uid):
@@ -208,10 +211,19 @@ def distance_km(p,r):
     x=math.sin((c-a)/2)**2+math.cos(a)*math.cos(c)*math.sin((d-b)/2)**2
     return 6371*2*math.asin(math.sqrt(min(1,x)))
 def eta(p,r,d): return d.prep_minutes+max(5,math.ceil(distance_km(p,r)/20*60))
+def catalogue_term(text):
+    import re
+    return re.sub(r"\b(?:beriyani|biriyani|biryanis)\b","biryani",norm(text))
+
+def is_dish_term(term):
+    return any(" "+term+" " in " "+name+" " for name in globals().get("DISH_NAMES",()))
+
 def menu_filter(uid,restaurant_id=None,cuisine=None,query=None,max_price=None,min_rating=None,max_eta=None,veg=None,diet=None,spice=None,exclude_allergens=(),limit=30):
     with connection() as db:
         p,_=profile_for(db,uid); constraints=constraints_for(db,uid)
     hits=[]
+    term=catalogue_term(query or "")
+    strict=bool(term and is_dish_term(term))
     if diet is not None:
         requested=p.model_copy(update={"diet":diet})
     else: requested=p
@@ -228,7 +240,10 @@ def menu_filter(uid,restaurant_id=None,cuisine=None,query=None,max_price=None,mi
             if d.price>p.budget or (constraints.max_total is not None and d.price>constraints.max_total): continue
             if veg is True and d.diet not in {"veg","jain"}: continue
             if veg is False and d.diet in {"veg","jain"}: continue
-            if query and norm(query) not in norm(d.name+" "+r.name+" "+r.cuisine): continue
+            if term:
+                if strict:
+                    if " "+term+" " not in " "+catalogue_term(d.name)+" ": continue
+                elif term not in norm(r.name) and term not in norm(r.cuisine): continue
             if max_price is not None and d.price>max_price: continue
             if spice and d.spice!=spice: continue
             e=eta(p,r,d)
